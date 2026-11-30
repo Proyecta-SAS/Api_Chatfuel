@@ -1,3 +1,6 @@
+## V1.1.1 — 30/11/2026
+- Prompt principal corto v16b (3,785 caracteres) publicado en «Instrucciones de IA» de Chatfuel.
+
 ## V1.1.0 — 30/11/2026
 - Flujo RCH nuevo: tipo y banco desde la plantilla; convenio + reportes; plazo y tiempo pagando juntos; «cumple nuestros filtros iniciales» + cuota al final. Sin insolvencia ni porcentajes de viabilidad.
 - «Te comparto la agenda» de la IA también abre la agenda (además de «Revisemos los horarios para tu cita»).

@@ -1,4 +1,6 @@
-# Api_Chatfuel — V1.1.0
+# Api_Chatfuel — V1.1.1
+
+V1.1.1 guarda la versión corta del prompt principal (v16b, menos de 5,000 caracteres, límite de «Instrucciones de IA» en Chatfuel) publicada el 30/11/2026.
 
 V1.1.0 aplica el flujo RCH del 30/11/2026. La plantilla de bienvenida (la crea el equipo en Chatfuel) ya pregunta tipo de crédito y banco. Después siguen el convenio y los reportes en un mensaje, el plazo y el tiempo pagando en una sola pregunta y, con más de cinco años por pagar, «cumple nuestros filtros iniciales» junto con la pregunta de aumentar mínimamente la cuota. Con el sí, la IA invita a la videollamada con «Te comparto la agenda», que también abre la agenda. La oferta de horarios invita a pedir un día de la próxima semana: el conector consulta los horarios reales de Bitrix de ese día (lunes a viernes, hasta 14 días) sin inventar ni reservar. La confirmación anuncia que el asesor compartirá el enlace de Zoom, pide el extracto en PDF y agradece. El prompt versionado en config/chatfuel/rch-questions.json (v16) se publica aparte en Chatfuel: desplegar este servicio no lo cambia.
 
