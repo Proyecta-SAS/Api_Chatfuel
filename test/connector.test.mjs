@@ -24,7 +24,7 @@ const SLOTS = [
 
 function fixture({ initial = {}, bookingError = null, invalidBooking = false,
   human = false, live = true, failLead = false, latestText = 'Sí, quiero agendar una llamada',
-  naturalStatus = 'closed', naturalAssignee = 'FuelyAIAssignee', botReplied = true, staleHandoffIndex = false, previousReply = '', olderMessages = [], availabilitySlots = SLOTS,
+  naturalStatus = 'closed', naturalAssignee = 'FuelyAIAssignee', botReplied = true, botReplyText = undefined, staleHandoffIndex = false, previousReply = '', olderMessages = [], availabilitySlots = SLOTS,
   inaccessibleEarlierContact = false, transferredEarlierContact = false, externalEarlierContact = false,
   database = null, stagePending = false, resolveError = null, resolveErrorCode = null, availabilityErrors = [], bookingMessages = [], bookingBarrier = null, incomingSentTime = new Date(START).toISOString() } = {}) {
   const fields = { nombre_completo: 'Persona de Prueba', ciudad_municipio: 'Bogotá',
@@ -39,7 +39,7 @@ function fixture({ initial = {}, bookingError = null, invalidBooking = false,
     calls.push({ url, payload, headers: init.headers });
     if (url.endsWith('/graphql')) {
       if (payload.query.includes('query NaturalBookingContext')) return Response.json({ data: { bot: { contact:{assignee:naturalAssignee ? {__typename:naturalAssignee}:null},conversation: {
-        status: naturalStatus, messages: { edges: [...(botReplied ? [{ node: { __typename: 'WhatsAppOutTextMessage', id: 'outgoing-1' } }] : []), { node: { __typename: 'WhatsAppInTextMessage', id: 'incoming-1', text: latestText,sentTime:incomingSentTime } }, ...(previousReply ? [{ node: { __typename: 'WhatsAppOutTextMessage', id: 'offer-1', text: previousReply } }] : []), ...olderMessages.map(node => ({ node }))] },
+        status: naturalStatus, messages: { edges: [...(botReplied ? [{ node: { __typename: 'WhatsAppOutTextMessage', id: 'outgoing-1', ...(botReplyText ? { text: botReplyText } : {}) } }] : []), { node: { __typename: 'WhatsAppInTextMessage', id: 'incoming-1', text: latestText,sentTime:incomingSentTime } }, ...(previousReply ? [{ node: { __typename: 'WhatsAppOutTextMessage', id: 'offer-1', text: previousReply } }] : []), ...olderMessages.map(node => ({ node }))] },
       } } } });
       if (payload.query.includes('mutation NaturalBookingFlow')) return Response.json({ data: {
         conversationFinishSendToFlow: { id: CONTACT, status: 'closed' },
@@ -1103,7 +1103,7 @@ test('una jornada tras la oferta abre opciones; una negativa, dato financiero o 
   const f=fixture({latestText,previousReply:offer,initial:{'last user freeform input':latestText}});
   await f.handle.synchronizeHandoffs();assert.equal(f.calls.filter(c=>c.payload.query?.includes('mutation NaturalBookingFlow')).length,1);
   for(const [text,previousReply,incomingSentTime]of [['No quiero agendar',offer],['No me agendes',offer],['No puedo en la mañana',offer],
-    ['en la noche','¿Puedes aumentar tu cuota?'],['Pero agendame no?',offer,new Date(START-6*60_000).toISOString()]]){
+    ['en la noche','¿Puedes aumentar tu cuota?'],['Pero agendame no?',offer,new Date(START-31*60_000).toISOString()]]){
     const blocked=fixture({latestText:text,previousReply,...(incomingSentTime?{incomingSentTime}:{}),initial:{'last user freeform input':text}});
     await blocked.handle.synchronizeHandoffs();assert.equal(blocked.calls.filter(c=>c.payload.query?.includes('mutation NaturalBookingFlow')).length,0,text);
   }
@@ -1249,7 +1249,7 @@ test('la recuperación de agenda respeta rechazos, preguntas financieras, mensaj
     {latestText:'si',previousReply:offer,naturalStatus:'open'},
     {latestText:'si',previousReply:offer,naturalAssignee:'PublicUserAccount'},
     {latestText:'si',previousReply:offer,naturalAssignee:null},
-    {latestText:'si',previousReply:offer,incomingSentTime:new Date(START-6*60_000).toISOString()},
+    {latestText:'si',previousReply:offer,incomingSentTime:new Date(START-31*60_000).toISOString()},
     {latestText:'si',previousReply:offer,incomingSentTime:new Date(START+60_000).toISOString()},
   ]){
     const f=fixture({botReplied:false,initial:{'last user freeform input':options.latestText},...options});
@@ -1407,4 +1407,72 @@ test('el observador respeta conversaciones controladas por otra aplicación',asy
  assert.equal(f.handle.handoffStatus.contactErrors,0);
  assert.equal(f.calls.filter(c=>c.payload.query?.includes('query BookingContact')&&c.payload.variables.id.endsWith('000002')).length,0);
  assert.equal(f.calls.filter(c=>c.payload.query?.includes('mutation NaturalBookingFlow')).length,1);
+});
+
+
+// V1.0.53: casos reales del 28 y 29 de noviembre de 2026.
+const routesOf = f => f.calls.filter(c => c.payload.query?.includes('mutation NaturalBookingFlow')).length;
+const OFFER_V1053 = '¡Felicitaciones! Aplicas para la reducción de crédito hipotecario según nuestros filtros iniciales. ¿Te gustaría agendar una cita de asesoría virtual de 30 minutos por Zoom con un asesor? Es una reunión a la que debes conectarte en el horario elegido.';
+const HANDOFF_V1053 = '¡Con gusto! 😊 Revisemos los horarios para tu cita';
+
+test('un sí con día o condición abre la agenda cuando la IA anuncia «Revisemos los horarios»', async () => {
+  for (const latestText of ['Si para el miércoles', 'Hola si dale pero me toca hasta el lunes', 'En este momento tengo tiempo']) {
+    const f = fixture({ latestText, previousReply: OFFER_V1053, botReplyText: HANDOFF_V1053,
+      initial: { solicitud_agendamiento: 'PENDIENTE', 'last user freeform input': latestText } });
+    await f.handle.synchronizeHandoffs();
+    assert.equal(routesOf(f), 1, latestText);
+    assert.equal(f.bookings().length, 0);
+  }
+});
+
+test('sin el anuncio de agenda de la IA, un sí condicionado sigue sin abrir la agenda', async () => {
+  const f = fixture({ latestText: 'Hola si dale pero me toca hasta el lunes', previousReply: OFFER_V1053,
+    botReplyText: 'Entiendo 😊 ¿Prefieres que te escribamos el lunes?',
+    initial: { solicitud_agendamiento: 'PENDIENTE', 'last user freeform input': 'Hola si dale pero me toca hasta el lunes' } });
+  await f.handle.synchronizeHandoffs();
+  assert.equal(routesOf(f), 0);
+});
+
+test('una plantilla de recordatorio entre la invitación y el sí no impide abrir la agenda', async () => {
+  const f = fixture({ latestText: 'si', previousReply: '', initial: { 'last user freeform input': 'si', solicitud_agendamiento: 'PENDIENTE' },
+    olderMessages: [{ __typename: 'WhatsAppOutTemplateMessage', id: 'reminder-1' },
+      { __typename: 'WhatsAppOutTextMessage', id: 'offer-1', text: OFFER_V1053 }] });
+  await f.handle.synchronizeHandoffs();
+  assert.equal(routesOf(f), 1);
+});
+
+test('«muy bien» acepta la invitación a la cita', async () => {
+  const f = fixture({ latestText: 'Muy bien', previousReply: OFFER_V1053, initial: { 'last user freeform input': 'Muy bien', solicitud_agendamiento: 'no' } });
+  await f.handle.synchronizeHandoffs();
+  assert.equal(routesOf(f), 1);
+});
+
+test('una aceptación vista tarde por un recorrido lento todavía abre la agenda', async () => {
+  const f = fixture({ latestText: 'si', previousReply: OFFER_V1053, incomingSentTime: new Date(START - 20 * 60_000).toISOString(),
+    initial: { 'last user freeform input': 'si' } });
+  await f.handle.synchronizeHandoffs();
+  assert.equal(routesOf(f), 1);
+});
+
+test('un contacto sin cambios no se vuelve a leer en cada recorrido', async () => {
+  const f = fixture({ latestText: 'gracias', previousReply: 'Con gusto 😊', botReplyText: 'Con gusto 😊', initial: { 'last user freeform input': 'si' } });
+  await f.handle.synchronizeHandoffs();
+  const reads = () => f.calls.filter(c => c.payload.query?.includes('query BookingContact') || c.payload.query?.includes('query NaturalBookingContext')).length;
+  const first = reads();
+  await f.handle.synchronizeHandoffs();
+  assert.equal(reads(), first);
+  assert.equal(routesOf(f), 0);
+});
+
+test('«Lunes 9 9.0am» con un cero de minutos elige la hora en punto ofrecida', async () => {
+  for (const answer of ['Lunes 9 9.0am', 'lunes 9 a las 9.0 am', '9.0am']) {
+    const slots = [{ startAt: '2026-11-09T14:00:00Z', endAt: '2026-11-09T14:30:00Z', advisorId: 'advisor-one' },
+      { startAt: '2026-11-09T17:00:00Z', endAt: '2026-11-09T17:30:00Z', advisorId: 'advisor-one' }];
+    const f = fixture({ availabilitySlots: slots });
+    await f.request('start');
+    const result = await f.request('step', answer);
+    assert.match(result.message, /Elegiste/, answer);
+    assert.match(result.message, /9:00 a/, answer);
+    assert.equal(f.bookings().length, 0);
+  }
 });

@@ -5,8 +5,16 @@ import { evaluateRchEligibility, eligibilityMessage, RCH_QUESTION_FIELDS, RCH_PO
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.0.52';
+export const RELEASE_VERSION = '1.0.53';
 const NATURAL_BOOKING_REPLY_WAIT_MS = 10_000;
+// A full contact scan can take several minutes; an accepted invitation must
+// still be found. Intent hashes keep each message from routing twice.
+const NATURAL_BOOKING_MAX_AGE_MS = 30 * 60_000;
+const AI_BOOKING_HANDOFF = /\brevisemos los horarios para tu cita\b/;
+// Cheap pre-filter before reading a conversation: answers that may accept an
+// invitation, including a yes with a day («si para el miercoles»).
+const mayAnswerInvitation = value => /\b(?:si|dale|claro|listo|ok|okey|bueno|perfecto|de acuerdo|me parece|muy bien|excelente|tiempo|ahora|agend\w*|cita|horarios?|lunes|martes|miercoles|jueves|viernes|manana|tarde)\b/
+  .test(normalize(value));
 
 const ATTR = [...RCH_QUESTION_FIELDS, 'rch_estado_elegibilidad','rch_motivo_elegibilidad','rch_meses_restantes','rch_eligibilidad_version',
   'nombre_completo', 'ciudad_municipio', 'obligacion_vivienda_activa',
@@ -216,7 +224,7 @@ function confirmBooking(value) {
     +'me gustaria(?: mucho)?|me interesa|me parece (?:bien|perfecto)|'
     +'dale+|vale|listo+|perfecto|por supuesto|esta bien|correcto|'
     +'acepto|confirmo|confirmado|adelante|sigamos|continuemos|hagamoslo|'
-    +'genial|ok|okay|okey|por favor';
+    +'genial|ok|okay|okey|por favor|muy bien|excelente';
   return new RegExp(`^(?:${affirmative})(?: (?:${affirmative}|porfa|gracias|muchas gracias|senor|senora|senorita))*$`).test(text);
 }
 function offersBooking(value) {
@@ -365,7 +373,9 @@ function selectedDay(value, days, now) {
 }
 function naturalSlotSelection(value, slots, now) {
   const text = normalize(value).replace(/\bp\s*\.\s*m\.?\b/g, 'pm')
-    .replace(/\ba\s*\.\s*m\.?\b/g, 'am');
+    .replace(/\ba\s*\.\s*m\.?\b/g, 'am')
+    // «9.0am» o «9:0 am»: un solo cero de minutos significa la hora en punto.
+    .replace(/\b([01]?\d|2[0-3])[:.]0(?!\d)/g, '$1:00');
   // «jueves 5 a las 2 pm»: la hora es el número con a. m./p. m., minutos o
   // precedido de «a las»; no el día del mes que aparece antes.
   const clocks = [...text.matchAll(/\b([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*(am|pm)?\b/g)];
@@ -408,6 +418,12 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
   // older deployment cannot alternate its legacy fingerprint with this one.
   const synchronizedProfiles = new Map();
   const routedBookingIntents = new Map();
+  // Reuse a contact's verified profile while its searchable attributes stay
+  // the same; re-reading every assigned chat on each scan made scans so slow
+  // that accepted invitations expired before being seen.
+  const contactProfiles = new Map();
+  const checkedBookingCandidates = new Map();
+  const remember = (map, key, value) => { map.set(key, value); if (map.size > 5000) map.delete(map.keys().next().value); };
   const incomingRecoveryAttempts = new Map();
   const mac = data => createHmac('sha256', secret).update(data).digest('base64url');
   function encode(contactId, state) {
@@ -692,6 +708,8 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
     if (syncing) return syncing;
     syncing = (async () => {
       handoffStatus.bookingRetryAfterMs = null;
+      const scanStartedAt = Date.now();
+      let scanned = 0;
       let after = null;
       let synchronized = 0;
       let ambiguousContacts = 0;
@@ -705,6 +723,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
               ... on WhatsappContact{phone}}}pageInfo{hasNextPage endCursor}}}}`, { botID, after, names: ATTR });
         const page = data.bot.contactChatsConnection;
         for (const { node } of page.edges) {
+          scanned++;
           const phone = String(node.phone ?? '').replace(/\D/g, '');
           try {
           if (!/^wa_\d+_\d+_\d{8,15}$/.test(node.id)) continue;
@@ -716,9 +735,16 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
           // Use the same customer-confirmed evidence as the booking gate. A
           // rejection may occur before Fuely captures any questionnaire field.
           // Unassigned chats still go through the existing incoming recovery.
+          const listKey = createHash('sha256').update(JSON.stringify([node.id, phone, node.assignee?.__typename ?? '',
+            node.assignee?.accountType ?? '', ...ATTR.map(name => String(fields[name] ?? ''))])).digest('hex');
           if (node.assignee || evaluateRchEligibility(fields).status === 'NO_APLICA') {
-            try { fields = (await contact(node.id)).fields; }
-            catch { handoffStatus.rejectionSyncLastError = 'PROFILE_EVIDENCE_UNAVAILABLE'; continue; }
+            const cached = contactProfiles.get(node.id);
+            if (cached?.key === listKey) fields = { ...cached.fields };
+            else {
+              try { fields = (await contact(node.id)).fields; }
+              catch { handoffStatus.rejectionSyncLastError = 'PROFILE_EVIDENCE_UNAVAILABLE'; continue; }
+              remember(contactProfiles, node.id, { key: listKey, fields: { ...fields } });
+            }
           }
           // A bank/product rejection can finish before any booking intent.
           // Persist and synchronize it without starting a flow or sending a message.
@@ -760,8 +786,11 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
             const resumeEligibleBooking = state?.step === 'eligibility_pending'
               && evaluateRchEligibility(fields).status === 'APLICA';
             const active = state && ['name', 'city', 'active', 'period', 'day', 'choose', 'confirm', 'booking', 'confirmed', 'check_pending','past_appointment'].includes(state.step);
-            if ((!resumesCancellation && !resumeEligibleBooking && !yes(fields.solicitud_agendamiento) && !explicitBooking(fields['last user freeform input']) && !confirmBooking(fields['last user freeform input']) && !availabilityAnswer(fields['last user freeform input']))
+            if ((!resumesCancellation && !resumeEligibleBooking && !yes(fields.solicitud_agendamiento) && !explicitBooking(fields['last user freeform input']) && !confirmBooking(fields['last user freeform input']) && !availabilityAnswer(fields['last user freeform input'])
+              && !mayAnswerInvitation(fields['last user freeform input']))
               || active || yes(fields.bitrix_reserva_pendiente) || !env.CHATFUEL_BOOKING_FLOW_ID) continue;
+            // An unchanged contact already checked without a route needs no new read.
+            if (checkedBookingCandidates.get(node.id) === listKey) continue;
             const current = await graphql('query NaturalBookingContext($botID:BotID!,$id:ConversationID!,$contactID:ContactID!){bot(id:$botID){contact(id:$contactID){assignee{__typename} unhandledSwitchToHuman} conversation(conversationID:$id){status messages(first:20){edges{node{__typename id sentTime ... on WhatsAppInTextMessage{text} ... on WhatsAppOutTextMessage{text}}}}}}}', { botID, id: node.id, contactID:node.id });
             if (current.bot.conversation.status === 'open') continue;
             const liveContact=current.bot.contact;
@@ -774,10 +803,17 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
             if (incoming?.__typename !== 'WhatsAppInTextMessage' || declineBooking(incoming.text)) continue;
             // Configuration changes must not replay already answered old requests.
             const incomingAt=Date.parse(incoming.sentTime);
-            if(!Number.isFinite(incomingAt)||incomingAt>now()||now()-incomingAt>5*60_000)continue;
+            if(!Number.isFinite(incomingAt)||incomingAt>now()||now()-incomingAt>NATURAL_BOOKING_MAX_AGE_MS){remember(checkedBookingCandidates,node.id,listKey);continue;}
             const evidence = value => normalize(value).replace(/[¿?¡!.,;:"'«»]/g, '').replace(/\s+/g, ' ').trim();
+            // A reminder template between the invitation and the answer does not
+            // replace the invitation the customer is answering.
             const preceding = messages.slice(incomingIndex + 1).find(message =>
-              message.__typename.startsWith('WhatsAppIn') || message.__typename.startsWith('WhatsAppOut'));
+              message.__typename.startsWith('WhatsAppIn') || (message.__typename.startsWith('WhatsAppOut')
+                && message.__typename !== 'WhatsAppOutTemplateMessage'));
+            // The assistant answered this message with the approved scheduling
+            // handoff; the booking flow still verifies eligibility before offering times.
+            const aiAnnouncedBooking = messages.slice(0, incomingIndex).some(message =>
+              message.__typename === 'WhatsAppOutTextMessage' && AI_BOOKING_HANDOFF.test(normalize(message.text)));
             const acceptedOffer = confirmBooking(incoming.text)
               && preceding?.__typename === 'WhatsAppOutTextMessage' && offersBooking(preceding.text);
             const requestedAvailability=availabilityAnswer(incoming.text)
@@ -794,7 +830,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
             // AI-extracted attribute incorrectly classifies another answer as consent.
             const cancelledRequest = cancelled && (confirmBooking(incoming.text)
               || explicitBooking(incoming.text) || selection(incoming.text,5)!==null);
-            if (!cancelledRequest && !resumeEligibleBooking && !repeatedAcceptance && !explicitBooking(incoming.text) && !acceptedOffer && !requestedAvailability && !(capturedIntent && !confirmBooking(incoming.text))) continue;
+            if (!cancelledRequest && !resumeEligibleBooking && !repeatedAcceptance && !aiAnnouncedBooking && !explicitBooking(incoming.text) && !acceptedOffer && !requestedAvailability && !(capturedIntent && !confirmBooking(incoming.text))) { if(botReplied)remember(checkedBookingCandidates,node.id,listKey); continue; }
             // Let Fuely finish its current answer, but do not strand an accepted
             // invitation if it never responds. Only verified recent intent can
             // schedule this retry; old messages and financial answers stay out.
@@ -853,6 +889,9 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
       } while (after);
       if(handoffStatus.contactErrors)throw new Error('HANDOFF_CONTACTS_PENDING');
       handoffStatus.lastSyncAt = new Date(now()).toISOString();
+      handoffStatus.lastScanMs = Date.now() - scanStartedAt;
+      handoffStatus.lastScanContacts = scanned;
+      if (handoffStatus.lastScanMs > 60_000) console.warn({ evento: 'sincronizacion_chatfuel_lenta', contactos: scanned, duracion_ms: handoffStatus.lastScanMs });
       handoffStatus.synchronized += synchronized;
       handoffStatus.ambiguousContacts = ambiguousContacts;
       handoffStatus.lastError = null;

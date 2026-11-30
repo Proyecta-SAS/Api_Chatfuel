@@ -1,3 +1,9 @@
+## V1.0.53 — 30/11/2026
+- Arranca la agenda tras «Revisemos los horarios para tu cita» de la IA (casos Andrés, Héctor, Sergio y Ernesto).
+- Ignora plantillas de recordatorio entre la invitación y la respuesta.
+- Acepta «muy bien» y horas «9.0am» (caso Gualboni).
+- Ventana de aceptación de 30 minutos y caché de perfiles sin cambios para acortar el recorrido.
+
 # V1.0.46 - 2026-11-23
 
 - Reconoce una negativa explícita dentro de mensajes de varias frases.

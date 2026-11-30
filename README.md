@@ -1,4 +1,6 @@
-# Api_Chatfuel — V1.0.52
+# Api_Chatfuel — V1.0.53
+
+V1.0.53 arranca la agenda cuando la IA responde «Revisemos los horarios para tu cita», también si el sí trae un día o condición («Si para el miércoles») o si un recordatorio quedó entre la invitación y la respuesta. Acepta «muy bien», entiende horas como «9.0am», amplía a 30 minutos la ventana para ver la aceptación y evita releer contactos sin cambios, para que el recorrido no tarde tanto. Registra los recorridos de más de un minuto.
 
 V1.0.52 agenda en un paso: al aceptar la cita ofrece en texto hasta ocho
 horarios reales, primero de las próximas 48 horas, agrupados por día y por
