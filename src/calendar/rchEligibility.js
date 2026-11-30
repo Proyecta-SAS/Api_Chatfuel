@@ -1,5 +1,5 @@
-export const RCH_POLICY_VERSION = 'rch-2026-11-12-client-wording';
-export const RCH_QUESTION_FIELDS = ['rch_reportes_negativos', 'rch_puede_aumentar_cuota', 'rch_plazo_inicial', 'rch_tiempo_pagando'];
+export const RCH_POLICY_VERSION = 'rch-2026-11-30-flujo-v2';
+export const RCH_QUESTION_FIELDS = ['rch_reportes_negativos', 'rch_plazo_inicial', 'rch_tiempo_pagando', 'rch_puede_aumentar_cuota'];
 const normalize = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 const known = value => {
   const text = normalize(value);
@@ -44,10 +44,12 @@ export function evaluateRchEligibility(fields = {}, { requireActive = false } = 
   if (remainingMonths !== null && remainingMonths <= 60) return result('NO_APLICA','SHORT_REMAINING_TERM');
   const missing=[];
   if (!bank || ambiguousBank) missing.push('rch_banco');
+  // Orden del flujo 30/11: banco, reportes, plazo y tiempo pagando (juntos) y,
+  // con los tiempos ya validados, la posibilidad de aumentar la cuota.
   if (reports === null) missing.push('rch_reportes_negativos');
-  if (capacity === null) missing.push('rch_puede_aumentar_cuota');
   if (originalMonths === null) missing.push('rch_plazo_inicial');
   if (paidMonths === null) missing.push('rch_tiempo_pagando');
+  if (capacity === null) missing.push('rch_puede_aumentar_cuota');
   if (requireActive && binary(fields.obligacion_vivienda_activa) === null) missing.push('obligacion_vivienda_activa');
   return missing.length ? result('PENDIENTE','INCOMPLETE_DATA',missing) : result('APLICA','ELIGIBLE');
 }
@@ -61,12 +63,15 @@ export function eligibilityMessage(result) {
     SHORT_REMAINING_TERM:'Gracias por la información 😊. Con el plazo inicial y el tiempo que llevas pagando, identificamos que te quedan cinco años o menos. Por las condiciones de nuestro proceso, no podemos avanzar con la reducción de crédito hipotecario en este momento.',
   };
   if (result.status === 'NO_APLICA') return declines[result.reason];
-  if (result.reason === 'INCONSISTENT_TERM') return 'Quiero verificar los tiempos para no darte una orientación equivocada 😊. ¿A cuántos años tomaste originalmente tu crédito?';
+  if (result.reason === 'INCONSISTENT_TERM') return 'Quiero verificar los tiempos para no darte una orientación equivocada 😊. ¿A cuántos años sacaste originalmente tu crédito y cuánto tiempo llevas pagando?';
+  const bothTerms = result.missing.includes('rch_plazo_inicial') && result.missing.includes('rch_tiempo_pagando');
   return ({
-    rch_banco:'Para continuar con la revisión 😊, ¿con qué banco tienes actualmente tu crédito hipotecario o leasing habitacional?',
-    rch_reportes_negativos:'Para continuar con la revisión, ¿actualmente tienes reportes negativos en centrales de riesgo?',
-    rch_puede_aumentar_cuota:'¿Te gustaría reducir el tiempo de pago de tu crédito hipotecario y los intereses que te cobra el banco, aumentando mínimamente tu cuota mensual?',
-    rch_plazo_inicial:'¿A cuántos años tomaste originalmente tu crédito? Por ejemplo: 15, 20 o 30 años.',
+    rch_banco:'¡Súper! ¿Con qué banco tienes tu crédito hipotecario o leasing habitacional?',
+    rch_reportes_negativos:'¿Tienes reportes negativos en centrales de riesgo?',
+    rch_puede_aumentar_cuota:'El paso a seguir es validar si puedes aumentar mínimamente tu cuota mensual. ¿Te es posible? 🤝',
+    rch_plazo_inicial:bothTerms
+      ? 'Ya para terminar, ¿a cuántos años sacaste el crédito y cuántos años llevas pagando? Por ejemplo: 20 años y llevo 5 pagando.'
+      : '¿A cuántos años sacaste originalmente tu crédito? Por ejemplo: 15, 20 o 30 años.',
     rch_tiempo_pagando:'¿Cuánto tiempo llevas pagando tu crédito? Puedes indicarlo en años o meses.',
     obligacion_vivienda_activa:'¿Confirmas que actualmente tienes un crédito hipotecario o leasing habitacional activo?',
   })[result.missing[0]] || 'Necesitamos aclarar los datos de tu crédito antes de consultar la agenda.';

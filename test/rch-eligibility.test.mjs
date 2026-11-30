@@ -47,3 +47,17 @@ test('los productos explícitos fuera de vivienda no habilitan agenda; una mezcl
     assert.equal(evaluateRchEligibility({...profile,tipo_obligacion}).status,'APLICA');
   }
 });
+
+test('V1.1.0: tras reportes pregunta plazo y tiempo juntos y deja la cuota para el final', async () => {
+  const {eligibilityMessage} = await import('../src/calendar/rchEligibility.js');
+  const base = {rch_banco:'Bancolombia',rch_reportes_negativos:'no'};
+  const terms = evaluateRchEligibility(base);
+  assert.deepEqual(terms.missing.slice(0,3),['rch_plazo_inicial','rch_tiempo_pagando','rch_puede_aumentar_cuota']);
+  assert.match(eligibilityMessage(terms),/a cuántos años sacaste el crédito y cuántos años llevas pagando/);
+  assert.match(eligibilityMessage(evaluateRchEligibility({...base,rch_plazo_inicial:'20 años'})),/Cuánto tiempo llevas pagando/);
+  const capacity = evaluateRchEligibility({...base,rch_plazo_inicial:'20 años',rch_tiempo_pagando:'5 años'});
+  assert.equal(capacity.missing[0],'rch_puede_aumentar_cuota');
+  assert.match(eligibilityMessage(capacity),/^El paso a seguir es validar si puedes aumentar mínimamente tu cuota mensual/);
+  assert.doesNotMatch(eligibilityMessage(capacity),/90 ?%|viabilidad/);
+  assert.match(eligibilityMessage(evaluateRchEligibility({})),/Con qué banco tienes tu crédito hipotecario o leasing habitacional/);
+});

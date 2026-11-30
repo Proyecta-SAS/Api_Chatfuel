@@ -381,23 +381,27 @@ test('la agenda confirma solo un perfil aplicable y conserva el aviso final de l
   assert.match(confirmation.message,/^Elegiste el miércoles 4 de noviembre a las 9:00 a\. m\. \(hora de Colombia\)\. ¿Confirmamos tu asesoría\?/);
   for(const reply of [start,confirmation])assert.doesNotMatch(reply.message,/gratuita|PDF|titulares|extracto/);
   const result=await f.request('step','sí');
-  assert.match(result.message,/^✅ ¡Listo, Persona! Tu asesoría quedó agendada para el miércoles 4 de noviembre a las 9:00 a\. m\. \(hora de Colombia\)/);
+  assert.match(result.message,/^✅ Vale, Persona, quedó agendada tu cita el miércoles 4 de noviembre a las 9:00 a\. m\. \(hora de Colombia\) con un asesor\./);
   assert.match(result.message,/virtual por Zoom de 30 minutos/);
   assert.match(result.message,/la asesoría inicial es gratuita/);
-  assert.match(result.message,/último extracto de tu crédito en PDF; el asesor te dirá cómo compartirlo/);
-  assert.match(result.message,/todos los titulares del crédito/);
+  assert.match(result.message,/Antes de la reunión el asesor te compartirá el enlace de Zoom\./);
+  assert.match(result.message,/a nombre tuyo y de otra persona, es importante que también nos acompañe/);
+  assert.match(result.message,/Ay, Persona, casi se me olvida 🤦🏻‍♀️: es importante que tengas el extracto del crédito en PDF/);
+  assert.match(result.message,/Gracias por confiar en nosotros para reducir tu crédito hipotecario, estamos felices de poder \*Avanzar\* junto a ti ✨/);
   assert.match(result.message,/escríbenos por este mismo chat/);
   // Un solo cierre, sin instrucciones contradictorias ni variables vacías.
   assert.doesNotMatch(result.message,/canal autorizado|No necesitas enviarlo|pendiente|undefined|null|\[|\{\{/);
   assert.equal(result.message.match(/este mismo chat/g).length,1);
-  assert.doesNotMatch(result.message,/Tatiana|https?:\/\/|enlace/);assert.equal(f.bookings().length,1);
+  // El flujo del 30/11 anuncia que el asesor comparte el enlace; el bot no publica ninguno.
+  assert.doesNotMatch(result.message,/Tatiana|https?:\/\//);assert.equal(f.bookings().length,1);
 });
 
 test('la confirmación final omite el nombre cuando no se conoce, sin dejar variables vacías',async()=>{
   const f=fixture({initial:{nombre_completo:''}});
   await prepareOptions(f);await f.request('step','1');
   const result=await f.request('step','sí');
-  assert.match(result.message,/^✅ ¡Listo! Tu asesoría quedó agendada/);
+  assert.match(result.message,/^✅ Vale, quedó agendada tu cita/);
+  assert.match(result.message,/\n\nAy, casi se me olvida/);
   assert.doesNotMatch(result.message,/pendiente|undefined|null|, !/);
 });
 
@@ -583,7 +587,7 @@ test('el nombre del formulario se toma del CRM en lugar de preguntarlo', async (
   const lead = f.calls.filter(c => c.url.endsWith('/prospecting-bot/lead')).at(-1);
   assert.equal(lead.payload.contactName, 'Neyda Ayala Africano');
   await f.request('step', '1');
-  assert.match((await f.request('step', 'sí')).message, /^✅ ¡Listo, Neyda! /);
+  assert.match((await f.request('step', 'sí')).message, /^✅ Vale, Neyda, quedó agendada/);
   assert.equal(f.bookings().length, 1);
 });
 
@@ -881,7 +885,7 @@ test('al aceptar la cita ofrece de una vez hasta ocho horarios reales en 12 hora
   assert.match(offer.message, /^🗓️ Estos son los horarios disponibles para tu asesoría virtual de 30 minutos \(hora de Colombia\):/);
   assert.match(offer.message, /\nMañana, miércoles 4 de noviembre\nEn la mañana: 1\) 9:00 a\. m\. · 2\) 10:20 a\. m\.\nEn la tarde: 3\) 1:00 p\. m\. · 4\) 2:20 p\. m\./);
   assert.match(offer.message, /\nJueves 5 de noviembre\nEn la mañana: 5\) 10:00 a\. m\. · 6\) 11:20 a\. m\.\nEn la tarde: 7\) 2:00 p\. m\. · 8\) 3:20 p\. m\./);
-  assert.match(offer.message, /«otros días»/);
+  assert.match(offer.message, /Si no puedes ninguno de estos días, puede ser la próxima semana: dime qué día te queda bien y te agendo\./);
   assert.doesNotMatch(offer.message, /\b(?:0\d|1\d|2[0-3]):\d\d\b(?! [ap]\. m\.)/);
   assert.doesNotMatch(offer.message, /mañana o en la tarde|Qué día|nombre completo|ciudad|AGENDAR/);
   assert.equal(f.bookings().length, 0);
@@ -1475,4 +1479,55 @@ test('«Lunes 9 9.0am» con un cero de minutos elige la hora en punto ofrecida',
     assert.match(result.message, /9:00 a/, answer);
     assert.equal(f.bookings().length, 0);
   }
+});
+
+// V1.1.0: flujo del 30/11/2026.
+const INVITE_V110 = 'Listo, Persona, me gustaría que nos reunamos en una videollamada por Zoom de 30 minutos con un asesor para iniciar tu proceso. Te comparto la agenda.';
+const CAPACITY_V110 = 'Te cuento, Persona: con estos datos tu caso cumple nuestros filtros iniciales para la reducción de crédito hipotecario 🥳\n\nEl paso a seguir es validar si puedes aumentar mínimamente tu cuota mensual. ¿Te es posible? 🤝';
+
+test('V1.1.0: el sí a la cuota abre la agenda cuando la IA responde «Te comparto la agenda»', async () => {
+  const f = fixture({ latestText: 'Sí', previousReply: CAPACITY_V110, botReplyText: INVITE_V110,
+    initial: { solicitud_agendamiento: 'PENDIENTE', 'last user freeform input': 'Sí' } });
+  await f.handle.synchronizeHandoffs();
+  assert.equal(routesOf(f), 1);
+  assert.equal(f.bookings().length, 0);
+});
+
+test('V1.1.0: sin el anuncio de agenda, el sí a la cuota no abre la agenda por sí solo', async () => {
+  const f = fixture({ latestText: 'Sí', previousReply: CAPACITY_V110, botReplyText: 'Perfecto 😊',
+    initial: { solicitud_agendamiento: 'PENDIENTE', 'last user freeform input': 'Sí' } });
+  await f.handle.synchronizeHandoffs();
+  assert.equal(routesOf(f), 0);
+});
+
+const NEXT_WEEK_SLOTS = [...SLOTS, ...[
+  { startAt: '2026-11-10T14:00:00Z', advisorId: 'advisor-one' },
+  { startAt: '2026-11-10T19:00:00Z', advisorId: 'advisor-two' },
+].map(slot => ({ ...slot, endAt: new Date(Date.parse(slot.startAt) + 1_800_000).toISOString() }))];
+
+test('V1.1.0: la oferta invita a pedir un día de la próxima semana y consulta sus horarios reales', async () => {
+  const f = fixture({ availabilitySlots: NEXT_WEEK_SLOTS });
+  const offer = await prepareOptions(f);
+  assert.match(offer.message, /Si no puedes ninguno de estos días, puede ser la próxima semana: dime qué día te queda bien y te agendo\.$/);
+  assert.doesNotMatch(offer.message, /10 de noviembre/);
+  const week = await f.request('step', 'Mejor la próxima semana');
+  assert.match(week.message, /¿Qué día de la próxima semana te queda bien\?/);
+  const times = await f.request('step', 'el martes de la próxima semana');
+  assert.match(times.message, /martes, 10 de noviembre/);
+  assert.match(times.message, /9:00 a\. m\./);
+  assert.match(times.message, /2:00 p\. m\./);
+  assert.equal(f.bookings().length, 0);
+  const picked = await f.request('step', '2');
+  assert.match(picked.message, /^Elegiste el martes 10 de noviembre a las 2:00 p\. m\./);
+  const done = await f.request('step', 'sí');
+  assert.match(done.message, /^✅ Vale, Persona, quedó agendada tu cita el martes 10 de noviembre a las 2:00 p\. m\./);
+  assert.equal(f.bookings().length, 1);
+});
+
+test('V1.1.0: un día pedido sin horarios libres no inventa opciones ni reserva', async () => {
+  const f = fixture({ availabilitySlots: NEXT_WEEK_SLOTS });
+  await prepareOptions(f);
+  const reply = await f.request('step', 'el jueves 12 de noviembre');
+  assert.match(reply.message, /No encontré otros horarios libres en ese día/);
+  assert.equal(f.bookings().length, 0);
 });

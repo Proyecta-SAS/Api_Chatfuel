@@ -43,7 +43,7 @@ test('responder el botón conserva filtros y reservas; No gracias solo cambia co
       return Response.json({data:{ok:{id:contactId}}});
     }});
   const resumed=await handler.resumeFollowup(contactId);
-  assert.match(resumed.message,/aumentando mínimamente/);
+  assert.match(resumed.message,/validar si puedes aumentar mínimamente tu cuota mensual/);
   assert.equal(fields.rch_puede_aumentar_cuota,'');
   await handler.stopFollowup(contactId);
   assert.equal(fields.seguimiento_detener,'si');

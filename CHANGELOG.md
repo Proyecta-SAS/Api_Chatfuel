@@ -1,3 +1,10 @@
+## V1.1.0 — 30/11/2026
+- Flujo RCH nuevo: tipo y banco desde la plantilla; convenio + reportes; plazo y tiempo pagando juntos; «cumple nuestros filtros iniciales» + cuota al final. Sin insolvencia ni porcentajes de viabilidad.
+- «Te comparto la agenda» de la IA también abre la agenda (además de «Revisemos los horarios para tu cita»).
+- La oferta de horarios invita a pedir un día de la próxima semana y consulta sus horarios reales de Bitrix (L-V, hasta 14 días).
+- Confirmación con aviso del enlace de Zoom por el asesor, titulares, extracto en PDF y agradecimiento; se conserva la asesoría inicial gratuita.
+- Prompt rch-questions v16: nuevo orden y textos, respuesta de costo con la asesoría inicial gratuita.
+
 ## V1.0.53 — 30/11/2026
 - Arranca la agenda tras «Revisemos los horarios para tu cita» de la IA (casos Andrés, Héctor, Sergio y Ernesto).
 - Ignora plantillas de recordatorio entre la invitación y la respuesta.

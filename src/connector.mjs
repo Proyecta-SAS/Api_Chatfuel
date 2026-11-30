@@ -5,12 +5,14 @@ import { evaluateRchEligibility, eligibilityMessage, RCH_QUESTION_FIELDS, RCH_PO
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.0.53';
+export const RELEASE_VERSION = '1.1.0';
 const NATURAL_BOOKING_REPLY_WAIT_MS = 10_000;
 // A full contact scan can take several minutes; an accepted invitation must
 // still be found. Intent hashes keep each message from routing twice.
 const NATURAL_BOOKING_MAX_AGE_MS = 30 * 60_000;
-const AI_BOOKING_HANDOFF = /\brevisemos los horarios para tu cita\b/;
+// Gatillos aprobados de la IA para abrir la agenda: el anterior y el del flujo
+// del 30/11 («…videollamada… Te comparto la agenda»).
+const AI_BOOKING_HANDOFF = /\brevisemos los horarios para tu cita\b|\bte comparto (?:la|mi) agenda\b/;
 // Cheap pre-filter before reading a conversation: answers that may accept an
 // invitation, including a yes with a day («si para el miercoles»).
 const mayAnswerInvitation = value => /\b(?:si|dale|claro|listo|ok|okey|bueno|perfecto|de acuerdo|me parece|muy bien|excelente|tiempo|ahora|agend\w*|cita|horarios?|lunes|martes|miercoles|jueves|viernes|manana|tarde)\b/
@@ -400,6 +402,34 @@ function naturalSlotSelection(value, slots, now) {
       && (!selected || dateAt(slot.startAt) === selected));
   return matches.length === 1 ? matches[0].index : null;
 }
+const NEXT_WEEK_INVITE = 'Si no puedes ninguno de estos días, puede ser la próxima semana: dime qué día te queda bien y te agendo.';
+const NEXT_WEEK_HORIZON_DAYS = 14;
+const MONTH_PATTERN = MONTHS.join('|');
+// Un día pedido fuera de la lista («el martes», «el próximo lunes», «martes 9»,
+// «9 de diciembre», «la próxima semana»): solo lunes a viernes, desde mañana y
+// hasta 14 días. Devuelve la fecha, { nextWeek: true } si falta el día, o null.
+function requestedDate(value, nowMs) {
+  const text = normalize(value).replace(/[.,;:!¡¿?]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!text || /\b(?:no|nunca|tal vez|depende)\b/.test(text)) return null;
+  const nextWeek = /\b(?:proxima|siguiente|otra) semana\b/.test(text);
+  const weekday = WEEKDAYS.slice(0, 5).findIndex(day => new RegExp(`\\b${day}\\b`).test(text));
+  const dated = text.match(new RegExp(`\\b(\\d{1,2}) (?:de )?(${MONTH_PATTERN})\\b`));
+  const dayNumber = Number(dated?.[1] || text.match(/\b(?:lunes|martes|miercoles|jueves|viernes) (\d{1,2})\b/)?.[1] || 0);
+  const month = dated ? MONTHS.indexOf(dated[2]) : -1;
+  if (weekday < 0 && !dayNumber) return nextWeek ? { nextWeek: true } : null;
+  const today = dateAt(nowMs);
+  const todayWeekday = new Date(`${today}T12:00:00Z`).getUTCDay();
+  const nextMonday = addDays(today, ((8 - todayWeekday) % 7) || 7);
+  for (let offset = 1; offset <= NEXT_WEEK_HORIZON_DAYS; offset++) {
+    const date = addDays(today, offset);
+    const dow = new Date(`${date}T12:00:00Z`).getUTCDay();
+    const [, m, d] = date.split('-').map(Number);
+    if (dow === 0 || dow === 6 || (weekday >= 0 && dow !== weekday + 1) || (dayNumber && d !== dayNumber)
+      || (month >= 0 && m !== month + 1) || (nextWeek && date < nextMonday)) continue;
+    return date;
+  }
+  return null;
+}
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 
 export function createHandler({ env = process.env, fetchImpl = fetch, now = () => Date.now(), database = null, scheduling = null } = {}) {
@@ -555,7 +585,8 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
         if (group.length) lines.push(`${title}: ${group.map(({ slot, number }) => `${number}) ${hour12(slot.startAt)}`).join(' · ')}`);
       }
     }
-    lines.push('\nRespóndeme con el número o con el día y la hora que prefieras. Si ninguno te sirve, escribe «otros días»; si prefieres agendar más adelante, dímelo.');
+    lines.push('\nRespóndeme con el número o con el día y la hora que prefieras.');
+    lines.push(NEXT_WEEK_INVITE);
     return lines.join('\n');
   }
   async function offerNextSlots(contactId, clientCode, excluded = [], { after48Hours = false, leadIn = '' } = {}) {
@@ -599,9 +630,11 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
   // contradictorias sobre el extracto, y sin prometer el envío de un enlace.
   function confirmationMessage(slot, durationMinutes, name) {
     const first = profileText(name)?.split(' ')[0];
-    return `✅ ¡Listo${first ? `, ${first[0].toUpperCase()}${first.slice(1).toLowerCase()}` : ''}! Tu asesoría quedó agendada para el ${slotText(slot)} (hora de Colombia).\n\n`
-      + `Es una reunión virtual por Zoom de ${durationMinutes} minutos y la asesoría inicial es gratuita.\n\n`
-      + 'Ten abierto el último extracto de tu crédito en PDF; el asesor te dirá cómo compartirlo. Conéctate con todos los titulares del crédito.\n\n'
+    const who = first ? `, ${first[0].toUpperCase()}${first.slice(1).toLowerCase()}` : '';
+    return `✅ Vale${who}, quedó agendada tu cita el ${slotText(slot)} (hora de Colombia) con un asesor.\n\n`
+      + `Es una reunión virtual por Zoom de ${durationMinutes} minutos y la asesoría inicial es gratuita. Antes de la reunión el asesor te compartirá el enlace de Zoom. Si el crédito está a nombre tuyo y de otra persona, es importante que también nos acompañe.\n\n`
+      + `Ay${who}, casi se me olvida 🤦🏻‍♀️: es importante que tengas el extracto del crédito en PDF para el día de la reunión. Igual, yo te lo recuerdo.\n\n`
+      + 'Gracias por confiar en nosotros para reducir tu crédito hipotecario, estamos felices de poder *Avanzar* junto a ti ✨\n\n'
       + 'Si necesitas cambiar la cita, escríbenos por este mismo chat.';
   }
   // Tras tres respuestas no reconocidas no se repite la misma pregunta: pasa a un asesor.
@@ -824,7 +857,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
               && evidence(incoming.text) === evidence(fields.texto_solicitud_agendamiento);
             const repeatedAcceptance=confirmBooking(incoming.text)
               && preceding?.__typename==='WhatsAppOutTextMessage'
-              && /\brevisemos los horarios para tu cita\b/.test(normalize(preceding.text))
+              && AI_BOOKING_HANDOFF.test(normalize(preceding.text))
               && acceptedBookingHistory(messages.slice(incomingIndex+1));
             // A bare yes needs the immediately preceding call offer, even if an
             // AI-extracted attribute incorrectly classifies another answer as consent.
@@ -1160,6 +1193,18 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
           const filtered = day ? state.slots.filter(slot => dateAt(slot.startAt) === day) : [];
           if (filtered.length) return reply(contactId, { ...state, slots: filtered, misses: 0 },
             optionsMessage(filtered, `Estos son los horarios del ${dayText(day)} (hora de Colombia):`));
+        }
+        if (index === null) {
+          // Otro día (p. ej. de la próxima semana): consulta horarios reales de
+          // Bitrix para esa fecha; nunca se inventan ni se reserva sin confirmar.
+          const asked = requestedDate(answer, now());
+          if (asked?.nextWeek) return reply(contactId, { ...state, misses: 0 },
+            '¡Claro! ¿Qué día de la próxima semana te queda bien? Por ejemplo: «el martes» o «el jueves en la tarde».');
+          if (asked) {
+            const window = /(?:en|por) la (?:tarde|manana)\b/.test(normalize(answer)) ? periodFrom(answer) : null;
+            return offerTimes(contactId, { ...state, ...(window || { fromTime: '08:30', toTime: '17:00' }), misses: 0 },
+              asked, state.excludedStarts || []);
+          }
         }
         if (index === null) {
           const misses = (state.misses || 0) + 1;
