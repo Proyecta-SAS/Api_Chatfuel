@@ -1571,3 +1571,48 @@ test('V1.1.2: un «sí» suelto en la lista pide el número sin contar error ni 
   assert.match((await f.request('step', '1')).message, /^Elegiste/);
   assert.equal(f.bookings().length, 0);
 });
+
+// V1.2.0: insolvencia (PNNC) con la misma agenda de 30 minutos.
+const PNNC = { linea_interes:'PNNC', obligacion_vivienda_activa:'', rch_banco:'', rch_reportes_negativos:'',
+  rch_puede_aumentar_cuota:'', rch_plazo_inicial:'', rch_tiempo_pagando:'',
+  pnnc_monto_entidades:'50 millones', pnnc_deudas_mora:'3', pnnc_monto_mora:'40 millones', pnnc_acreedores:'3' };
+test('V1.2.0: insolvencia agenda con su ficha y su confirmación, sin marcarla como RCH',async()=>{
+  const f=fixture({initial:PNNC});
+  const start=await f.request('start');assert.match(start.message,/horarios disponibles/);
+  assert.equal(f.fields.pnnc_estado_elegibilidad,'APLICA');
+  assert.equal(f.fields.linea_interes,'PNNC');assert.equal(f.fields.obligacion_vivienda_activa,'');
+  const lead=f.calls.find(c=>c.url.endsWith('/prospecting-bot/lead')).payload;
+  assert.equal(lead.answers.lineaInteres,'PNNC');assert.equal(lead.answers.tieneCreditoHipotecario,null);
+  assert.match(lead.summary,/insolvencia/);assert.doesNotMatch(lead.summary,/vivienda activa|hipotecario/);
+  await f.request('step','1');
+  const result=await f.request('step','sí');
+  assert.match(result.message,/^📅 ¡Listo, Persona! Tu asesoría quedó agendada para el miércoles 4 de noviembre a las 9:00 a\. m\./);
+  assert.match(result.message,/Zoom de 30 minutos, sin costo y 100% confidencial/);
+  assert.match(result.message,/valor de tus deudas/);
+  assert.doesNotMatch(result.message,/extracto|crédito hipotecario|titulares/);
+  assert.equal(f.bookings().length,1);
+});
+test('V1.2.0: insolvencia bajo el mínimo o sin mora no consulta la agenda',async()=>{
+  for(const [patch,pattern] of [[{pnnc_monto_entidades:'20 palos'},/monto mínimo/],[{pnnc_deudas_mora:'ninguna'},/tiempo de mora/]]){
+    const f=fixture({initial:{...PNNC,...patch}});const result=await f.request('start');
+    assert.match(result.message,pattern);assert.equal(f.fields.pnnc_estado_elegibilidad,'NO_APLICA');
+    assert.equal(f.calls.filter(c=>c.url.endsWith('/availability')).length,0);assert.equal(f.bookings().length,0);
+  }
+});
+test('V1.2.0: requisitos de ley en duda pasan a una persona; datos faltantes se preguntan',async()=>{
+  for(const patch of [{pnnc_acreedores:'1'},{pnnc_deudas_mora:'una'},{pnnc_monto_mora:'10 millones'}]){
+    const f=fixture({initial:{...PNNC,...patch}});const result=await f.request('start');
+    assert.equal(result.human,'si');assert.equal(f.fields.pnnc_estado_elegibilidad,'POR_EVALUAR');
+    assert.equal(f.calls.filter(c=>c.url.endsWith('/availability')).length,0);
+  }
+  const f=fixture({initial:{...PNNC,pnnc_acreedores:''}});const result=await f.request('start');
+  assert.match(result.message,/cuántas entidades distintas/);assert.equal(result.human,'no');
+});
+test('V1.2.0: crea el lead antes de abrir la agenda para que la primera consulta sea rápida',async()=>{
+  const f=fixture({latestText:'Sí, quiero agendar una llamada',initial:{'last user freeform input':'Sí, quiero agendar una llamada'}});
+  await f.handle.synchronizeHandoffs();
+  const lead=f.calls.findIndex(c=>c.url.endsWith('/prospecting-bot/lead'));
+  const route=f.calls.findIndex(c=>c.payload.query?.includes('mutation NaturalBookingFlow'));
+  assert.ok(lead>=0 && route>lead);assert.equal(f.fields.crm_30x_codigo,'CLI-MOCK-ONLY');
+  assert.equal(f.bookings().length,0);
+});

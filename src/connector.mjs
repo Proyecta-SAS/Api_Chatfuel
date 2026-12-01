@@ -1,11 +1,13 @@
 import { createHmac, timingSafeEqual, createHash } from 'node:crypto';
 import { FEEDBACK_HEADINGS, PROFILE_FEEDBACK_VERSION } from './calendar/profileSummary.js';
 import { APPOINTMENT_DURATION_MINUTES, APPOINTMENT_DURATION_MS, APPOINTMENT_PREPARATION_REMINDER } from './calendar/policy.js';
-import { evaluateRchEligibility, eligibilityMessage, RCH_QUESTION_FIELDS, RCH_POLICY_VERSION } from './calendar/rchEligibility.js';
+import { evaluateRchEligibility, RCH_QUESTION_FIELDS, RCH_POLICY_VERSION } from './calendar/rchEligibility.js';
+import { evaluateEligibility, eligibilityMessage, isPnnc } from './calendar/eligibility.js';
+import { PNNC_QUESTION_FIELDS, PNNC_POLICY_VERSION } from './calendar/pnncEligibility.js';
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.1.2';
+export const RELEASE_VERSION = '1.2.0';
 const NATURAL_BOOKING_REPLY_WAIT_MS = 10_000;
 // A full contact scan can take several minutes; an accepted invitation must
 // still be found. Intent hashes keep each message from routing twice.
@@ -19,6 +21,7 @@ const mayAnswerInvitation = value => /\b(?:si|dale|claro|listo|ok|okey|bueno|per
   .test(normalize(value));
 
 const ATTR = [...RCH_QUESTION_FIELDS, 'rch_estado_elegibilidad','rch_motivo_elegibilidad','rch_meses_restantes','rch_eligibilidad_version',
+  ...PNNC_QUESTION_FIELDS, 'pnnc_estado_elegibilidad', 'pnnc_motivo_elegibilidad',
   'nombre_completo', 'ciudad_municipio', 'obligacion_vivienda_activa',
   'tipo_obligacion', 'banco_entidad', 'estado_pago', 'necesidad_principal',
   'correo_contacto', 'anos_restantes', 'anos_pagados', 'numero_titulares',
@@ -49,8 +52,16 @@ const profileText = value => {
   return !text || /^(?:pendiente|unknown|desconocid[oa]|no (?:sabe|recuerda|informad[oa])|sin (?:dato|informaci[oó]n)|declin[oó]|prefiere no responder|null|undefined|n\/a)$/i.test(text) ? null : text;
 };
 const declared = (fields, ...names) => names.map(name => profileText(fields[name])).find(value => value !== null) ?? null;
+// Atributos calculados del filtro según la línea; RCH conserva sus nombres.
+const eligibilityAttributes = (fields, result) => isPnnc(fields)
+  ? { pnnc_estado_elegibilidad: result.status, pnnc_motivo_elegibilidad: result.reason }
+  : { rch_estado_elegibilidad: result.status, rch_motivo_elegibilidad: result.reason,
+    rch_meses_restantes: result.remainingMonths === null ? '' : String(result.remainingMonths), rch_eligibilidad_version: RCH_POLICY_VERSION };
+const PNNC_PREPARATION_REMINDER = '📄 Ten a la mano el valor de tus deudas (todas) y reserva el tiempo de la reunión sin interrupciones.';
+const preparationReminder = fields => isPnnc(fields) ? PNNC_PREPARATION_REMINDER : APPOINTMENT_PREPARATION_REMINDER;
 
 export function profileComment(fields, { handoff = false, displayName = '', booking = false } = {}) {
+  if (isPnnc(fields)) return pnncProfileComment(fields, { handoff, displayName, booking });
   const eligibility = evaluateRchEligibility(fields);
   const details = [];
   const pending = [];
@@ -168,7 +179,44 @@ export function profileComment(fields, { handoff = false, displayName = '', book
   return [FEEDBACK_HEADINGS[0], ...sections.map((lines, i) =>
     `${FEEDBACK_HEADINGS[i + 1]}\n${lines.map(line => `• ${line}`).join('\n')}`)].join('\n\n');
 }
-const declineBooking = value => no(value) || /^(no gracias|ahora no|por ahora no|mas tarde|despues|prefiero no|no quiero agendar|no me agendes|dejalo pendiente|lo dejamos pendiente)[.!\s]*$/.test(normalize(value));
+// Ficha de insolvencia para el asesor, con las mismas secciones que RCH.
+function pnncProfileComment(fields, { handoff = false, displayName = '', booking = false } = {}) {
+  const eligibility = evaluateEligibility(fields);
+  const details = [], pending = [];
+  const name = declared(fields, 'nombre_completo'), city = declared(fields, 'ciudad_municipio');
+  details.push(name ? `Chatfuel conversó con ${name}${city ? `, de ${city},` : ''} a través de WhatsApp sobre insolvencia de persona natural no comerciante.`
+    : `Perfilamiento de insolvencia (PNNC) recibido por Chatfuel${profileText(displayName) ? `; contacto de WhatsApp: ${profileText(displayName)}` : ''}.`);
+  if (!name) pending.push('nombre completo confirmado');
+  if (!name && city) details.push(`El cliente se encuentra en ${city}.`);
+  if (!city) pending.push('ciudad o municipio');
+  for (const [field, label] of [['pnnc_monto_entidades', 'Total de deudas con entidades, sin intereses'],
+    ['pnnc_deudas_mora', 'Deudas con más de 3 meses de mora'], ['pnnc_monto_mora', 'Valor de las deudas con más de 3 meses de mora'],
+    ['pnnc_acreedores', 'Entidades acreedoras distintas']]) {
+    const value = declared(fields, field);
+    if (value) details.push(`${label}: ${value}.`);
+  }
+  const labels = { pnnc_monto_entidades: 'total de deudas con entidades', pnnc_deudas_mora: 'deudas con más de 3 meses de mora',
+    pnnc_monto_mora: 'valor de las deudas en mora', pnnc_acreedores: 'número de entidades acreedoras' };
+  pending.push(...eligibility.missing.map(field => labels[field] || field));
+  const followUp = [eligibility.status === 'NO_APLICA'
+    ? 'Motivo de atención: descarte del perfilamiento de insolvencia por una condición declarada por el cliente. Este registro no acredita una solicitud ni una reserva de cita.'
+    : eligibility.status === 'POR_EVALUAR' || handoff
+      ? 'Motivo de atención: caso de insolvencia para revisión del equipo humano. Revisar los requisitos de ley antes de orientar el caso.'
+      : booking
+        ? 'Motivo de atención: solicitud de agendamiento de insolvencia. Este perfilamiento no confirma una reserva; verificar el resultado técnico de la agenda en Bitrix.'
+        : 'Motivo de atención: perfilamiento de insolvencia por WhatsApp con Chatfuel.'];
+  const analysis = ['Información basada en las respuestas registradas; requiere validación del asesor.',
+    `Filtro inicial ${PNNC_POLICY_VERSION}: ${eligibility.status}. Motivo: ${eligibility.reason}. No equivale a admisión del proceso ni garantiza resultados.`];
+  const nextSteps = eligibility.status === 'NO_APLICA'
+    ? ['Registrar el motivo confirmado en NO APLICA CHATFUEL, respetando citas existentes y cambios manuales de etapa.']
+    : ['Validar acreedores, montos, días de mora, procesos de cobro o embargos, bienes e ingresos con información actualizada.',
+      'Confirmar que no es comerciante inscrito en Cámara de Comercio.'];
+  const sections = [details, ['Línea de interés: insolvencia de persona natural no comerciante.'], followUp, analysis, nextSteps,
+    [pending.length ? `Datos pendientes: ${pending.join('; ')}.` : 'Sin pendientes en los datos básicos de perfilamiento; falta su validación por el asesor.']];
+  return [FEEDBACK_HEADINGS[0], ...sections.map((lines, i) =>
+    `${FEEDBACK_HEADINGS[i + 1]}\n${lines.map(line => `• ${line}`).join('\n')}`)].join('\n\n');
+}
+const declineBooking = value =>no(value) || /^(no gracias|ahora no|por ahora no|mas tarde|despues|prefiero no|no quiero agendar|no me agendes|dejalo pendiente|lo dejamos pendiente)[.!\s]*$/.test(normalize(value));
 function requestsScheduleOptions(value) {
   const text = normalize(value).replace(/[¿?¡!.,;:]/g, ' ')
     .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, ' ')
@@ -636,9 +684,13 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
   }
   // Confirmación única en el mismo chat: sin variables vacías ni instrucciones
   // contradictorias sobre el extracto, y sin prometer el envío de un enlace.
-  function confirmationMessage(slot, durationMinutes, name) {
+  function confirmationMessage(slot, durationMinutes, name, pnnc = false) {
     const first = profileText(name)?.split(' ')[0];
     const who = first ? `, ${first[0].toUpperCase()}${first.slice(1).toLowerCase()}` : '';
+    if (pnnc) return `📅 ¡Listo${who}! Tu asesoría quedó agendada para el ${slotText(slot)} (hora de Colombia) con un especialista.\n\n`
+      + `Es una reunión virtual por Zoom de ${durationMinutes} minutos, sin costo y 100% confidencial. Antes de la reunión el asesor te compartirá el enlace de Zoom.\n\n`
+      + `${PNNC_PREPARATION_REMINDER}\n\n`
+      + 'Si necesitas cambiar la cita, escríbenos por este mismo chat.';
     return `✅ Vale${who}, quedó agendada tu cita el ${slotText(slot)} (hora de Colombia) con un asesor.\n\n`
       + `Es una reunión virtual por Zoom de ${durationMinutes} minutos y la asesoría inicial es gratuita. Antes de la reunión el asesor te compartirá el enlace de Zoom. Si el crédito está a nombre tuyo y de otra persona, es importante que también nos acompañe.\n\n`
       + `Ay${who}, casi se me olvida 🤦🏻‍♀️: es importante que tengas el extracto del crédito en PDF para el día de la reunión. Igual, yo te lo recuerdo.\n\n`
@@ -694,7 +746,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
       answers: { ...Object.fromEntries(PROFILE.filter(name => name !== 'last user freeform input')
         .map(name => [name, fields[name] ?? null])),
         ciudad: fields.ciudad_municipio || null,
-        tieneCreditoHipotecario: yes(fields.obligacion_vivienda_activa) ? true : no(fields.obligacion_vivienda_activa) ? false : null,
+        tieneCreditoHipotecario: isPnnc(fields) ? null : yes(fields.obligacion_vivienda_activa) ? true : no(fields.obligacion_vivienda_activa) ? false : null,
         banco: declared(fields, 'rch_banco', 'banco_entidad'), estadoPago: fields.estado_pago || null,
         necesidadPrincipal: fields.necesidad_principal || null,
         lineaInteres: fields.linea_interes || 'RCH', solicitudAsesor: handoff,
@@ -778,7 +830,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
           // Unassigned chats still go through the existing incoming recovery.
           const listKey = createHash('sha256').update(JSON.stringify([node.id, phone, node.assignee?.__typename ?? '',
             node.assignee?.accountType ?? '', ...ATTR.map(name => String(fields[name] ?? ''))])).digest('hex');
-          if (node.assignee || evaluateRchEligibility(fields).status === 'NO_APLICA') {
+          if (node.assignee || evaluateEligibility(fields).status === 'NO_APLICA') {
             const cached = contactProfiles.get(node.id);
             if (cached?.key === listKey) fields = { ...cached.fields };
             else {
@@ -789,11 +841,11 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
           }
           // A bank/product rejection can finish before any booking intent.
           // Persist and synchronize it without starting a flow or sending a message.
-          if (evaluateRchEligibility(fields).status === 'NO_APLICA' || fields.rch_estado_elegibilidad === 'NO_APLICA') {
+          if (evaluateEligibility(fields).status === 'NO_APLICA'
+            || (isPnnc(fields) ? fields.pnnc_estado_elegibilidad : fields.rch_estado_elegibilidad) === 'NO_APLICA') {
             try {
-              const eligibility=evaluateRchEligibility(fields);
-              const computed={rch_estado_elegibilidad:eligibility.status,rch_motivo_elegibilidad:eligibility.reason,
-                rch_meses_restantes:eligibility.remainingMonths===null?'':String(eligibility.remainingMonths),rch_eligibilidad_version:RCH_POLICY_VERSION};
+              const eligibility=evaluateEligibility(fields);
+              const computed=eligibilityAttributes(fields,eligibility);
               const updates=Object.fromEntries(Object.entries(computed).filter(([name,value])=>String(fields[name]??'')!==value));
               if(Object.keys(updates).length)await setAttributes(node.id,updates);
               Object.assign(fields,computed);
@@ -825,7 +877,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
             const resumesCancellation = cancelled && (confirmBooking(fields['last user freeform input'])
               || explicitBooking(fields['last user freeform input']) || selection(fields['last user freeform input'],5)!==null);
             const resumeEligibleBooking = state?.step === 'eligibility_pending'
-              && evaluateRchEligibility(fields).status === 'APLICA';
+              && evaluateEligibility(fields).status === 'APLICA';
             const active = state && ['name', 'city', 'active', 'period', 'day', 'choose', 'confirm', 'booking', 'confirmed', 'check_pending','past_appointment'].includes(state.step);
             if ((!resumesCancellation && !resumeEligibleBooking && !yes(fields.solicitud_agendamiento) && !explicitBooking(fields['last user freeform input']) && !confirmBooking(fields['last user freeform input']) && !availabilityAnswer(fields['last user freeform input'])
               && !mayAnswerInvitation(fields['last user freeform input']))
@@ -883,6 +935,15 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
             const intentHash = createHash('sha256').update(`${node.id}|${incoming.id}`).digest('hex');
             if (fields.crm_30x_booking_intent_hash === intentHash
               || routedBookingIntents.get(node.id) === intentHash) continue;
+            // Crear el lead antes de abrir la agenda: la primera consulta de
+            // horarios ya no espera a Bitrix ni supera el límite de Chatfuel.
+            if (!fields.crm_30x_codigo && evaluateEligibility(fields).status === 'APLICA') {
+              try {
+                const clientCode = await upsertLead(node.id, phone, fields, { booking: true, displayName: node.name });
+                await setAttributes(node.id, { crm_30x_codigo: clientCode });
+                fields.crm_30x_codigo = clientCode;
+              } catch { handoffStatus.leadPrecreateErrors = (handoffStatus.leadPrecreateErrors || 0) + 1; }
+            }
             const routed = await graphql('mutation NaturalBookingFlow($botID:BotID!,$id:ConversationID!,$flowID:FlowID!){conversationFinishSendToFlow(botID:$botID,conversationID:$id,flowID:$flowID){id status}}', { botID, id: node.id, flowID: env.CHATFUEL_BOOKING_FLOW_ID });
             if (routed.conversationFinishSendToFlow.id !== node.id) throw new Error('BOOKING_ROUTE_FAILED');
             // Las búsquedas pueden devolver atributos anteriores a la escritura.
@@ -943,12 +1004,15 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
     finally { syncing = null; }
   }
   async function eligibilityGate(contactId, phone, fields) {
-    const result=evaluateRchEligibility(fields);
-    const computed={rch_estado_elegibilidad:result.status,rch_motivo_elegibilidad:result.reason,
-      rch_meses_restantes:result.remainingMonths===null?'':String(result.remainingMonths),rch_eligibilidad_version:RCH_POLICY_VERSION};
+    const result=evaluateEligibility(fields);
+    const computed=eligibilityAttributes(fields,result);
     await setAttributes(contactId,computed);
     if(result.status==='APLICA')return null;
-    const clientCode=await upsertLead(contactId,phone,{...fields,...computed});
+    // Insolvencia: lo que la ley deja en duda lo revisa una persona del equipo.
+    const review=result.status==='POR_EVALUAR';
+    const clientCode=await upsertLead(contactId,phone,{...fields,...computed},{handoff:review});
+    if(review)return reply(contactId,{step:'human_requested',clientCode},eligibilityMessage(result),
+      {done:true,human:true,fields:{solicitud_agendamiento:'no',texto_solicitud_agendamiento:'PENDIENTE'}});
     return reply(contactId,{step:result.status==='NO_APLICA'?'not_eligible':'eligibility_pending',clientCode},
       eligibilityMessage(result),{done:true,fields:{solicitud_agendamiento:'no',texto_solicitud_agendamiento:'PENDIENTE'}});
   }
@@ -966,7 +1030,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
         if (name) updates.nombre_completo = name;
       } catch { /* Sin nombre del CRM se agenda con el nombre del contacto. */ }
     }
-    if (!yes(fields.obligacion_vivienda_activa)) Object.assign(updates, { obligacion_vivienda_activa: 'si', linea_interes: 'RCH' });
+    if (!isPnnc(fields) && !yes(fields.obligacion_vivienda_activa)) Object.assign(updates, { obligacion_vivienda_activa: 'si', linea_interes: 'RCH' });
     if (Object.keys(updates).length) {
       await setAttributes(contactId, updates);
       fields = { ...fields, ...updates };
@@ -1062,7 +1126,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
           } catch { /* The booking remains confirmed when CRM is unavailable. */ }
         }
         return reply(contactId, { ...state, crmSyncPending: pending,responsibleId },
-          `Tu cita ya está confirmada para el ${slotText(state.slot)} (hora de Colombia).\n\n${APPOINTMENT_PREPARATION_REMINDER}`,
+          `Tu cita ya está confirmada para el ${slotText(state.slot)} (hora de Colombia).\n\n${preparationReminder(fields)}`,
           { done: true, fields: { bitrix_negociacion_sync: reviewRequired ? 'revision_requerida' : pending ? 'pendiente' : state.bookingDealId ? 'completado' : 'no_aplica',
             ...(state.bookingDealId ? {bitrix_responsable_id:responsibleId,
               bitrix_responsable_sync:reviewRequired ? 'revision_requerida' : pending ? 'pendiente' : 'completado'} : {}) } });
@@ -1071,7 +1135,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
         { step: 'check_pending' }, 'Hay una reserva pendiente de verificación. Un asesor debe comprobarla antes de solicitar otra cita.', { done: true });
       if (!state && expired && ['day','choose','confirm'].includes(expired.step)) {
         const blocked=await eligibilityGate(contactId,phone,fields);if(blocked)return blocked;
-        if (!yes(fields.obligacion_vivienda_activa)) return profileOrOptions(contactId,phone,fields);
+        if (!isPnnc(fields) && !yes(fields.obligacion_vivienda_activa)) return profileOrOptions(contactId,phone,fields);
         const clientCode = await upsertLead(contactId,phone,fields);
         await setAttributes(contactId,{crm_30x_codigo:clientCode});
         const context = {...expired,clientCode};
@@ -1087,7 +1151,8 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
       if(operation==='start' && state?.step==='past_appointment')return reply(contactId,state,recordedAppointmentMessage(state));
       if (operation === 'start' && state?.step !== 'booking' && !(expired?.step === 'period' && periodFrom(answer))) return profileOrOptions(contactId, phone, fields);
       if (!state) return profileOrOptions(contactId,phone,fields);
-      if (/(?:hablar|comunicar|pasame|pasarme|contactar).*(?:asesor|persona|humano)|(?:asesor|persona|humano)\s+ahora|^(?:quiero|necesito)\s+(?:un\s+)?asesor|\b(?:demanda|embargo|remate|cobro juridico|urgente)\b/.test(normalize(answer))) return reply(contactId,
+      if (/(?:hablar|comunicar|pasame|pasarme|contactar).*(?:asesor|persona|humano)|(?:asesor|persona|humano)\s+ahora|^(?:quiero|necesito)\s+(?:un\s+)?asesor/.test(normalize(answer))
+        || !isPnnc(fields) && /\b(?:demanda|embargo|remate|cobro juridico|urgente)\b/.test(normalize(answer))) return reply(contactId,
         { step: 'human_requested', clientCode: state.clientCode }, 'La atención pasa al equipo de Avanzar para revisar tu caso con el contexto disponible.', { done: true, human: true });
       if (state.step === 'active' && /^(no|n|0|false)[.!\s]*$/.test(normalize(answer))) {
         await setAttributes(contactId, { obligacion_vivienda_activa: 'no' });
@@ -1304,7 +1369,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
           return reply(contactId, { step: 'confirmed', clientCode: state.clientCode, bookingDealId, crmSyncPending,
             responsibleId:booking.crmSync?.responsibleId || '',
             slot: state.slot, bitrixEventId: String(booking.bitrixEventId), appointmentId: booking.appointmentId },
-          confirmationMessage(state.slot, durationMinutes, fields.nombre_completo),
+          confirmationMessage(state.slot, durationMinutes, fields.nombre_completo, isPnnc(fields)),
           { done: true, fields: { bitrix_reserva_pendiente: 'no', bitrix_evento_id: booking.bitrixEventId, bitrix_cita_id: booking.appointmentId,
             bitrix_cita_inicio: booking.startAt, crm_30x_codigo: state.clientCode,
             bitrix_negociacion_id: bookingDealId || '',
@@ -1380,7 +1445,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
       lastPromptAt:prompts[0]?.sentTime || null,
       incoming:conversation.messages.edges.some(e=>e.node.__typename.startsWith('WhatsAppIn')),
       appointment:yes(fields.bitrix_reserva_pendiente) || ['booking','confirmed','check_pending'].includes(state?.step),
-      rejected:evaluateRchEligibility(fields).status==='NO_APLICA' || conversationScopeClosed(messages),
+      rejected:evaluateEligibility(fields).status==='NO_APLICA' || conversationScopeClosed(messages),
       optOut:fields.seguimiento_detener==='si' || incoming.some(m=>explicitOptOut(m.text))};
   };
   handle.stopFollowup = async contactId => {
@@ -1393,9 +1458,9 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
     if(snapshot.optOut)return {message:'El seguimiento automático permanece detenido. Si deseas volver a recibir seguimiento, indícalo expresamente al equipo.',human:'no',done:'si'};
     if(snapshot.human)return {message:'Tu solicitud ya está en atención con el equipo. Continuaremos contigo por este chat.',human:'si',done:'si'};
     if(snapshot.appointment)return {message:'Ya hay una cita o una reserva en proceso. El equipo puede ayudarte a revisar su estado por este chat.',human:'si',done:'si'};
-    const result=evaluateRchEligibility(snapshot.fields);
+    const result=evaluateEligibility(snapshot.fields);
     const message=result.status==='APLICA'
-      ? 'Con gusto retomamos. ¿Te gustaría agendar una asesoría virtual de 30 minutos por Zoom con un asesor?'
+      ? `Con gusto retomamos. ¿Te gustaría agendar una asesoría virtual de 30 minutos por Zoom con un ${isPnnc(snapshot.fields)?'especialista':'asesor'}?`
       : eligibilityMessage(result);
     // The quick reply is a continuation request. No financial attributes, booking
     // state, reservations or CRM stage are written here.

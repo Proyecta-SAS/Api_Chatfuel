@@ -1,5 +1,5 @@
 import { phoneVariants } from '../phone.js';
-import { evaluateRchEligibility } from './rchEligibility.js';
+import { evaluateEligibility } from './eligibility.js';
 
 export const REJECTION_STAGE = 'C370:UC_ELJQDE';
 export const REJECTION_SOURCE_STAGE = 'C370:NEW';
@@ -9,7 +9,7 @@ const fail = code => { throw Object.assign(new Error(code), { code }); };
 
 /** Only the deterministic eligibility result can request this transition. */
 export async function synchronizeRejection({ profile, registered, store, bitrix }) {
-  const eligibility = evaluateRchEligibility(profile.data?.answers);
+  const eligibility = evaluateEligibility(profile.data?.answers);
   const previous = profile.data?.rejectionSync;
   const correction = eligibility.status === 'APLICA' && previous?.status === 'completed'
     && previous.changedByAutomation === true && previous.stageId === REJECTION_STAGE;

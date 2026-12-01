@@ -7,7 +7,7 @@ import { requireBitrixEventId } from './appointmentBooking.js';
 import { confirmedCalendarOwner } from './confirmedEvent.js';
 import { DEAL_SUMMARY_FIELD, timelineSummary, bitrixSummaryText, withAppointmentSummary, PROFILE_FEEDBACK_VERSION } from './profileSummary.js';
 import { APPOINTMENT_DURATION_MINUTES } from './policy.js';
-import { evaluateRchEligibility } from './rchEligibility.js';
+import { evaluateEligibility } from './eligibility.js';
 import { synchronizeRejection } from './rejection.js';
 import {bitrixHolidays,isHoliday} from './holidays.js';
 
@@ -117,7 +117,7 @@ export function createSchedulingService({ database, bitrix, calendar = bitrix, a
     const attempts = (previous?.fingerprint === fingerprint ? Number(previous.attempts || 0) : 0) + 1;
     let result;
     try {
-      const registered = (evaluateRchEligibility(profile.data?.answers).status === 'NO_APLICA'
+      const registered = (evaluateEligibility(profile.data?.answers).status === 'NO_APLICA'
         || profile.data?.rejectionSync?.changedByAutomation === true)
         ? await database.findClienteByPhone(profile.phone) : null;
       result = await synchronizeRejection({ profile, registered, store, bitrix });
@@ -313,7 +313,7 @@ export function createSchedulingService({ database, bitrix, calendar = bitrix, a
         || parsed.minutes < 510 || parsed.minutes + duration > 1020) fail('INVALID_START');
       const profile = await db.getProfile(code);
       if (!profile) fail('LEAD_NOT_FOUND');
-      const eligibility=evaluateRchEligibility(profile.data?.answers,{requireActive:true});
+      const eligibility=evaluateEligibility(profile.data?.answers,{requireActive:true});
       if(eligibility.status!=='APLICA'){
         const code=eligibility.status==='NO_APLICA'?'RCH_NOT_ELIGIBLE':'RCH_PROFILE_INCOMPLETE';
         throw Object.assign(new Error(code),{code,retryable:false,eligibility});

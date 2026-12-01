@@ -1,3 +1,11 @@
+## V1.2.0 — 01/12/2026
+- Insolvencia (PNNC) en Chatfuel con la agenda actual de 30 minutos, elegida por `linea_interes=PNNC`.
+- Filtro PNNC: menos de 35 millones con entidades o sin mora de más de 3 meses no aplica; una sola deuda en mora, una sola entidad o mora menor a la mitad pasan a una persona; datos faltantes se preguntan.
+- Ficha de insolvencia en Bitrix, confirmación de cita propia («ten a la mano el valor de tus deudas») y descarte en NO APLICA CHATFUEL.
+- RCH sin cambios cuando el contacto no es PNNC.
+- El lead se crea al detectar la intención de agendar, antes de abrir el flujo, para que la primera consulta de horarios no muestre «No pude verificar la agenda».
+- Prompt combinado RCH + insolvencia v17 (4,585 caracteres).
+
 ## V1.1.2 — 01/12/2026
 - Elegir horario con texto libre: «Hoy marte 1 de diciembre en la mañana 1 9,00 a, m» elige las 9:00 a. m. (caso Edinson).
 - Días con error de escritura («marte», «jueve») y «hoy» filtran la lista sin contar error.
