@@ -1531,3 +1531,43 @@ test('V1.1.0: un día pedido sin horarios libres no inventa opciones ni reserva'
   assert.match(reply.message, /No encontré otros horarios libres en ese día/);
   assert.equal(f.bookings().length, 0);
 });
+
+test('V1.1.2: un horario escrito con coma y palabras de más elige la opción sin reservar', async () => {
+  const f = fixture();
+  const offer = await prepareOptions(f);
+  assert.match(offer.message, /9:00 a\. m\./);
+  const picked = await f.request('step', 'Hoy miercole 4 de noviembre en la mañana 1 9,00 a, m');
+  assert.match(picked.message, /^Elegiste el .* a las 9:00 a\. m\./);
+  assert.equal(f.bookings().length, 0);
+});
+
+test('V1.1.2: «marte», «jueve» o «hoy» con error de escritura filtran el día sin contar error', async () => {
+  const f = fixture();await f.request('start');
+  const response = await f.request('step', 'jueve');
+  assert.match(response.message, /horarios del jueves 5 de noviembre/);
+  assert.equal(stateOf(f).misses, 0);assert.equal(f.bookings().length, 0);
+});
+
+test('V1.1.2: «no puedo, estoy fuera» ofrece la próxima semana en vez del error', async () => {
+  const f = fixture({ availabilitySlots: NEXT_WEEK_SLOTS });
+  await prepareOptions(f);
+  const reply = await f.request('step', 'No puedo estoy fuera');
+  assert.doesNotMatch(reply.message, /No logré identificar/);
+  assert.match(reply.message, /próxima semana\. ¿Qué día te queda bien\?/);
+  assert.equal(stateOf(f).misses, 0);
+  const times = await f.request('step', 'el martes');
+  assert.match(times.message, /martes, 10 de noviembre/);
+  assert.equal(f.bookings().length, 0);
+});
+
+test('V1.1.2: un «sí» suelto en la lista pide el número sin contar error ni pasar a asesor', async () => {
+  const f = fixture();
+  await prepareOptions(f);
+  for (let i = 0; i < 3; i++) {
+    const reply = await f.request('step', 'Si');
+    assert.match(reply.message, /¿Cuál horario te sirve\?/);
+    assert.equal(reply.human, 'no');
+  }
+  assert.match((await f.request('step', '1')).message, /^Elegiste/);
+  assert.equal(f.bookings().length, 0);
+});

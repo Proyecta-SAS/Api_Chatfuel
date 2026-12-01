@@ -1,3 +1,10 @@
+## V1.1.2 — 01/12/2026
+- Elegir horario con texto libre: «Hoy marte 1 de diciembre en la mañana 1 9,00 a, m» elige las 9:00 a. m. (caso Edinson).
+- Días con error de escritura («marte», «jueve») y «hoy» filtran la lista sin contar error.
+- «No puedo, estoy fuera» ofrece la próxima semana en vez de «No logré identificar el horario» (caso Nanis).
+- Un «sí» suelto en la lista pide el número sin contar error ni pasar a asesor.
+- Prompt corto v16c (4,428 caracteres): no vuelve a saludar ni reinicia el perfil tras un descarte (caso Patricia) y no descarta sin una respuesta explícita del cliente (caso Juan C.).
+
 ## V1.1.1 — 30/11/2026
 - Prompt principal corto v16b (3,785 caracteres) publicado en «Instrucciones de IA» de Chatfuel.
 

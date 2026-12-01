@@ -5,7 +5,7 @@ import { evaluateRchEligibility, eligibilityMessage, RCH_QUESTION_FIELDS, RCH_PO
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.1.1';
+export const RELEASE_VERSION = '1.1.2';
 const NATURAL_BOOKING_REPLY_WAIT_MS = 10_000;
 // A full contact scan can take several minutes; an accepted invitation must
 // still be found. Intent hashes keep each message from routing twice.
@@ -313,6 +313,10 @@ const slotText = slot => {
 const WEEKDAYS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const DAY_FILLER = new Set(['de', 'del', 'el', 'la', 'dia', 'para', 'proximo', 'este', 'a', 'mejor', 'si', 'ok', 'por', 'favor', 'gracias']);
+// «marte», «miercole», «jueve», «vierne», «lune»: el día sin la «s» final.
+const CANNOT_ATTEND = /\b(?:no (?:puedo|podria|alcanzo|me queda(?:n)?|estoy)|estoy (?:fuera|afuera|de viaje|viajando|trabajando|ocupad[oa])|no tengo tiempo)\b/;
+const BARE_ACK = /^(?:si+|ok+|okey|dale+|listo|bueno|claro|vale|perfecto|de acuerdo)[.!\s]*$/;
+const fixWeekdayTypos = text => text.replace(/\b(lune|marte|miercole|jueve|vierne)\b/g, '$1s');
 function selection(value, count) {
   if (/[?¿]/.test(value)) return null;
   const text = normalize(value).replace(/[!¡.,;:]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -331,7 +335,7 @@ function periodFrom(value) {
 function selectedDay(value, days, now) {
   const index = selection(value, days.length);
   if (index !== null) return days[index];
-  const text = normalize(value).replace(/[.,!]/g, '').replace(/^(?:para|prefiero|quiero|me gustaria)\s+/, '').replace(/^el\s+/, '').replace(/\s+(?:en|por) la (?:manana|tarde)$/, '').replace(/\s+/g, ' ').trim();
+  const text = fixWeekdayTypos(normalize(value)).replace(/[.,!]/g, '').replace(/^(?:para|prefiero|quiero|me gustaria)\s+/, '').replace(/^el\s+/, '').replace(/\s+(?:en|por) la (?:manana|tarde)$/, '').replace(/\s+/g, ' ').trim();
   const relative = { hoy: 0, manana: 1, 'pasado manana': 2 };
   if (Object.hasOwn(relative, text)) {
     const date = addDays(dateAt(now), relative[text]);
@@ -339,7 +343,9 @@ function selectedDay(value, days, now) {
   }
   // Respuestas libres como «Jueves 26», «26 de noviembre jueves», «26 jueves» o
   // «el jueves»: cada parte presente debe coincidir con una única fecha ofrecida.
-  const words = text.split(' ').filter(Boolean);
+  // «Marte hoy» u «hoy martes»: «hoy» equivale al día de la semana actual.
+  const todayName = normalize(new Intl.DateTimeFormat('es-CO', {timeZone:'America/Bogota',weekday:'long'}).format(new Date(now)));
+  const words = [...new Set(text.split(' ').filter(Boolean).map(word => word === 'hoy' ? todayName : word))];
   const numbers = words.filter(word => /^\d{1,2}$/.test(word));
   const weekdays = words.filter(word => WEEKDAYS.includes(word));
   const months = words.filter(word => MONTHS.includes(word));
@@ -374,8 +380,10 @@ function selectedDay(value, days, now) {
   return matches.length === 1 ? matches[0] : null;
 }
 function naturalSlotSelection(value, slots, now) {
-  const text = normalize(value).replace(/\bp\s*\.\s*m\.?\b/g, 'pm')
-    .replace(/\ba\s*\.\s*m\.?\b/g, 'am')
+  // «9,00 a, m»: coma como separador de minutos y en a. m./p. m.
+  const text = normalize(value).replace(/\b([01]?\d|2[0-3]),([0-5]\d)\b/g, '$1:$2')
+    .replace(/\bp\s*[.,]\s*m\b[.,]?/g, 'pm')
+    .replace(/\ba\s*[.,]\s*m\b[.,]?/g, 'am')
     // «9.0am» o «9:0 am»: un solo cero de minutos significa la hora en punto.
     .replace(/\b([01]?\d|2[0-3])[:.]0(?!\d)/g, '$1:00');
   // «jueves 5 a las 2 pm»: la hora es el número con a. m./p. m., minutos o
@@ -1126,6 +1134,24 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
       }
       if (['period', 'day', 'choose', 'confirm'].includes(state.step)) {
         const text = normalize(answer);
+        if (state.step === 'choose' && Array.isArray(state.slots) && state.slots.length) {
+          const chosen = index => reply(contactId, { ...state, step: 'confirm', slot: state.slots[index], misses: 0 },
+            `Elegiste el ${slotText(state.slots[index])} (hora de Colombia). ¿Confirmamos tu asesoría? Respóndeme SÍ para reservarla o dime si prefieres otro horario.`);
+          // «Hoy martes en la mañana 1 9,00 a, m»: una hora explícita (con minutos
+          // o a. m./p. m.) elige el horario aunque el mensaje traiga más palabras.
+          const explicitClock = /\b(?:[01]?\d|2[0-3])\s*(?:[:.,][0-5]\d|(?:a|p)\s*[.,]?\s*m\b)/.test(text);
+          const clockIndex = explicitClock ? naturalSlotSelection(answer, state.slots, now()) : null;
+          if (clockIndex !== null) return chosen(clockIndex);
+          // «No puedo, estoy fuera»: sin día ni hora, se ofrece la próxima semana.
+          if (CANNOT_ATTEND.test(text) && !/\b(?:lunes|martes|miercoles|jueves|viernes|hoy|manana|\d)/.test(fixWeekdayTypos(text)))
+            return reply(contactId, { ...state, misses: 0 },
+              'No hay problema 😊 Podemos agendarla para la próxima semana. ¿Qué día te queda bien? Por ejemplo: «el martes» o «el jueves en la tarde».');
+          // Un «sí» suelto no es un error: con una sola opción la elige; si no, se pide el número.
+          if (BARE_ACK.test(text)) {
+            if (state.slots.length === 1) return chosen(0);
+            return reply(contactId, state, '¡Perfecto! 😊 ¿Cuál horario te sirve? Respóndeme con el número de la opción, por ejemplo «1».');
+          }
+        }
         if (/\b(?:otros? dias?|ver otros dias|cambiar (?:de )?dia|otras? fechas?)\b/.test(text)) {
           if (state.step === 'choose' && !state.date) return offerNextSlots(contactId, state.clientCode,
             state.excludedStarts || state.slots?.map(slot => slot.startAt) || [], {after48Hours:true});
