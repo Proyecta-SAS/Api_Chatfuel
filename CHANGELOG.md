@@ -1,3 +1,6 @@
+## V1.2.1 — 01/12/2026
+- La respuesta a la plantilla más reciente («1»/«2», «reducción», «insolvencia») decide `linea_interes`, aunque la IA haya capturado RCH del historial de un contacto que vuelve.
+
 ## V1.2.0 — 01/12/2026
 - Insolvencia (PNNC) en Chatfuel con la agenda actual de 30 minutos, elegida por `linea_interes=PNNC`.
 - Filtro PNNC: menos de 35 millones con entidades o sin mora de más de 3 meses no aplica; una sola deuda en mora, una sola entidad o mora menor a la mitad pasan a una persona; datos faltantes se preguntan.

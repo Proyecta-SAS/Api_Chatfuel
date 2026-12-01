@@ -1616,3 +1616,20 @@ test('V1.2.0: crea el lead antes de abrir la agenda para que la primera consulta
   assert.ok(lead>=0 && route>lead);assert.equal(f.fields.crm_30x_codigo,'CLI-MOCK-ONLY');
   assert.equal(f.bookings().length,0);
 });
+test('V1.2.1: la respuesta a la plantilla nueva decide la línea aunque el historial diga RCH',async()=>{
+  // Contacto que ya calificó en RCH vuelve en otra negociación y responde «2».
+  const f=fixture({initial:{linea_interes:'RCH',rch_estado_elegibilidad:'APLICA',pnnc_monto_entidades:'',pnnc_deudas_mora:'',pnnc_monto_mora:'',pnnc_acreedores:''},
+    bookingMessages:[{__typename:'WhatsAppInTextMessage',text:'2'},{__typename:'WhatsAppOutTemplateMessage'},
+      {__typename:'WhatsAppInTextMessage',text:'Bancolombia'},{__typename:'WhatsAppOutTemplateMessage'}]});
+  const result=await f.request('start');
+  assert.equal(f.fields.linea_interes,'PNNC');
+  assert.match(result.message,/Cuánto suman aproximadamente todas tus deudas/);
+  assert.equal(f.calls.filter(c=>c.url.endsWith('/availability')).length,0);
+});
+test('V1.2.1: «1» tras la plantilla sigue en RCH y sin plantilla no cambia nada',async()=>{
+  const { templateLine } = await import('../src/calendar/eligibility.js');
+  assert.equal(templateLine([{__typename:'WhatsAppInTextMessage',text:'1'},{__typename:'WhatsAppOutTemplateMessage'}]),'RCH');
+  assert.equal(templateLine([{__typename:'WhatsAppInTextMessage',text:'Proceso de insolvencia'},{__typename:'WhatsAppOutTemplateMessage'}]),'PNNC');
+  assert.equal(templateLine([{__typename:'WhatsAppInTextMessage',text:'2'}]),null);
+  assert.equal(templateLine([{__typename:'WhatsAppInTextMessage',text:'hola'},{__typename:'WhatsAppOutTemplateMessage'}]),null);
+});

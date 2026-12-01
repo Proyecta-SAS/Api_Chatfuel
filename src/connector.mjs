@@ -2,12 +2,12 @@ import { createHmac, timingSafeEqual, createHash } from 'node:crypto';
 import { FEEDBACK_HEADINGS, PROFILE_FEEDBACK_VERSION } from './calendar/profileSummary.js';
 import { APPOINTMENT_DURATION_MINUTES, APPOINTMENT_DURATION_MS, APPOINTMENT_PREPARATION_REMINDER } from './calendar/policy.js';
 import { evaluateRchEligibility, RCH_QUESTION_FIELDS, RCH_POLICY_VERSION } from './calendar/rchEligibility.js';
-import { evaluateEligibility, eligibilityMessage, isPnnc } from './calendar/eligibility.js';
+import { evaluateEligibility, eligibilityMessage, isPnnc, templateLine } from './calendar/eligibility.js';
 import { PNNC_QUESTION_FIELDS, PNNC_POLICY_VERSION } from './calendar/pnncEligibility.js';
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.2.0';
+export const RELEASE_VERSION = '1.2.1';
 const NATURAL_BOOKING_REPLY_WAIT_MS = 10_000;
 // A full contact scan can take several minutes; an accepted invitation must
 // still be found. Intent hashes keep each message from routing twice.
@@ -564,7 +564,11 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
     { botID, id: contactId,conversationID:contactId, names: ATTR });
     const item = data.bot.contact;
     const fields = attributeMap(item.attributes);
-    const updates=reconcileQuestionnaireTimes(fields,data.bot.conversation?.messages?.edges?.map(e=>e.node)||[]);
+    const messages=data.bot.conversation?.messages?.edges?.map(e=>e.node)||[];
+    const updates=reconcileQuestionnaireTimes(fields,messages);
+    // La respuesta a la plantilla más reciente decide la línea, no el historial.
+    const line=templateLine(messages);
+    if(line&&String(fields.linea_interes??'').trim().toUpperCase()!==line)updates.linea_interes=line;
     if(Object.keys(updates).length){Object.assign(fields,updates);await setAttributes(contactId,updates);}
     const phone = String(item.phone ?? '').replace(/\D/g, '');
     if (!/^\d{8,15}$/.test(phone)) throw new Error('INVALID_CONTACT');
