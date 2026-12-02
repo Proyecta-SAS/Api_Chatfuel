@@ -7,7 +7,7 @@ import { PNNC_QUESTION_FIELDS, PNNC_POLICY_VERSION } from './calendar/pnncEligib
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.2.4';
+export const RELEASE_VERSION = '1.2.5';
 const NATURAL_BOOKING_REPLY_WAIT_MS = 10_000;
 // A full contact scan can take several minutes; an accepted invitation must
 // still be found. Intent hashes keep each message from routing twice.

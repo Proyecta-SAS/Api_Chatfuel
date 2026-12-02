@@ -1,3 +1,6 @@
+## V1.2.5 — 02/12/2026
+- Lee descartes que el bot hizo y el conector no entendía: «No tengo ningún crédito hipotecario», «solo tengo crédito libre inversión», «necesito es un crédito», «crédito hipotecario con Credifamilia» y respuestas con emoji («Sii 🫠»).
+
 ## V1.2.4 — 02/12/2026
 - Un descarte sin registro en el conector o con el teléfono en varias negociaciones se vincula a la única negociación abierta con ese teléfono en una etapa que se puede descartar. Si hay dos o más, no mueve ninguna.
 - Los descartes que quedaron sin vincular se reintentan una vez.

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {reconcileQuestionnaireTimes} from '../src/calendar/confirmedAnswers.js';
+import {evaluateEligibility} from '../src/calendar/eligibility.js';
 const out=text=>({__typename:'WhatsAppOutTextMessage',text});
 const incoming=text=>({__typename:'WhatsAppInTextMessage',text});
 const original=()=>out('¿A cuántos años tomaste originalmente tu crédito? Por ejemplo: 15, 20 o 30 años.');
@@ -115,4 +116,18 @@ test('V1.2.2: tiempos en palabras, en cuotas y con una pregunta del cliente (cas
     {rch_tiempo_pagando:'2 meses'});
   assert.deepEqual(reconcileQuestionnaireTimes({},[incoming('24 cuotas'),paidQuestion()]),{rch_tiempo_pagando:'2 años'});
   assert.deepEqual(reconcileQuestionnaireTimes({},[incoming('Unos meses, ¿por qué?'),paidQuestion()]),{});
+});
+
+test('V1.2.5: descartes reales que el bot hizo y el conector no leía (02/12)',()=>{
+  const B=text=>({__typename:'WhatsAppOutTextMessage',text}),C=text=>({__typename:'WhatsAppInTextMessage',text});
+  for(const messages of [[C('No tengo ningún crédito hipotecario')],[C('solo tengo crédito libre inversión')],
+    [C('Disculpa, necesito es un crédito, para pagar, deudas, gracias')],[C('credito hipotecario con Credifamilia')],
+    [C('Sii 🫠'),B('¿tienes reportes negativos en centrales de riesgo?')]]){
+    assert.equal(evaluateEligibility(reconcileQuestionnaireTimes({},messages)).status,'NO_APLICA',messages[0].text);
+  }
+  // Tener hipotecario y otro producto, o un hipotecario con un banco admitido, no descarta.
+  for(const messages of [[C('tengo crédito hipotecario y también libre inversión')],[C('credito hipotecario con Bancolombia')],
+    [C('No 🙂'),B('¿tienes reportes negativos en centrales de riesgo?')]]){
+    assert.notEqual(evaluateEligibility(reconcileQuestionnaireTimes({},messages)).status,'NO_APLICA',messages[0].text);
+  }
 });

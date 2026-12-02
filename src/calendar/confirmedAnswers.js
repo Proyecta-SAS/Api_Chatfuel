@@ -49,7 +49,8 @@ function answer(text,field){
     return /^(?:no se|no recuerdo|no sabe)$/.test(normalize(bank))?'desconocido':bank;
   }
   if(['rch_reportes_negativos','rch_puede_aumentar_cuota'].includes(field)){
-    const t=normalize(text).replace(/[.!¡,;:]/g,' ').replace(/\s+/g,' ').trim();
+    // V1.2.5: un emoji no impide leer la respuesta («Sii 🫠», caso Hogarata).
+    const t=normalize(text).replace(/[^\p{L}\p{N}\s]/gu,' ').replace(/\s+/g,' ').trim();
     if(/^(?:si+|si+ claro|claro|claro que si|si por supuesto|si tengo|si los tengo|si puedo|puedo)$/.test(t))return 'si';
     if(field==='rch_puede_aumentar_cuota' && /^(?:si+\s+)?(?:podria|podemos|puedo)(?:\s+(?:hacerlo|aumentar(?:la)?|un poco|claro|sin problema))?$/.test(t))return 'si';
     if(field==='rch_puede_aumentar_cuota' && /^(?:si+\s+)?(?:dale|de una|obvio|por supuesto|claro(?: que si)?|senor|senora|senorita|(?:si+\s+)?puedo aumentar(?: la)?(?: cuota)?)$/.test(t))return 'si';
@@ -92,10 +93,12 @@ function explicitProduct(text) {
   // mentions a past loan, or merely asks about a product.
   if (/\b(?:antes|anterior|tenia|tuve|tambien|ademas|otro|otra)\b/.test(t)) return null;
   if (/^(?:no\s+)?(?:disculpa\s+)?no es (?:un credito )?hipotecario$/.test(t)) return 'no hipotecario';
+  // V1.2.5: «No tengo ningún crédito hipotecario» (caso Carlos Ararat).
+  if (/^(?:no\s*,?\s+)?no tengo (?:ningun |un |el )?(?:credito|prestamo) (?:hipotecario|de vivienda)(?: ni (?:leasing|tampoco)[a-z ]*)?$/.test(t)) return 'no hipotecario';
   if (/hipotec|vivienda|leasing/.test(t)) return null;
-  const product=t.match(/^(?:es\s+(?:un\s+(?:credito|prestamo)\s+)?de\s+|(?:yo\s+)?(?:lo\s+|le\s+)?tengo\s+(?:(?:un\s+)?(?:credito|prestamo)\s+de\s+|una?\s+|de\s+)|mi credito es\s+(?:de\s+)?)(libranza|libre inversion|consumo|tarjeta de credito|vehiculo)\b/);
+  const product=t.match(/^(?:es\s+(?:un\s+(?:credito|prestamo)\s+)?de\s+|(?:yo\s+)?(?:solo\s+|solamente\s+)?(?:lo\s+|le\s+)?tengo\s+(?:(?:un\s+)?(?:credito|prestamo)\s+(?:de\s+)?|una?\s+|de\s+)|mi credito es\s+(?:de\s+)?)(libranza|libre inversion|consumo|tarjeta de credito|vehiculo)\b/);
   if(/\b(?:no (?:tengo|he (?:hecho|tenido)|e (?:hecho|tenido)) (?:ningun |un )?(?:credito|prestamo)(?: con (?:un |el )?banco)?(?: nunca)?$|no tengo (?:un )?credito (?:de vivienda|hipotecario))\b/.test(t))return 'no hipotecario';
-  if(/^(?:yo\s+)?(?:quier[oe]|quisiera|necesito|busco|pretendo)\s+(?:realizar|solicitar|obtener|un)\s+(?:un\s+)?(?:nuevo\s+)?(?:credito|prestamo)(?:\s+nuevo)?\b/.test(t))return 'solicitud de credito nuevo';
+  if(/^(?:yo\s+)?(?:quier[oe]|quisiera|necesito|busco|pretendo)\s+(?:es\s+)?(?:realizar|solicitar|obtener|un)\s+(?:un\s+)?(?:nuevo\s+)?(?:credito|prestamo)(?:\s+nuevo)?\b/.test(t))return 'solicitud de credito nuevo';
   return product?.[1] || (/^(?:libranza|libre inversion|consumo|tarjeta de credito)$/.test(t)?t:null);
 }
 
@@ -125,7 +128,7 @@ export function reconcileQuestionnaireTimes(fields,messages=[]){
     else if(question){const value=answer(text,question);if(value!==null){updates[question]=value;if(question==='rch_banco')updates.banco_entidad=value;}}
     // Campaign greetings can be template nodes without readable question text.
     // Only an unambiguous standalone entity is recovered in that situation.
-    if(!question && /^(?:con (?:el )?(?:banco )?)?(?:bbva(?: colombia)?|bancolombia|davivienda|banco de bogota|banco bogota|banco de occidente|banco caja social|banco popular|banco agrario|av villas|fna|fondo nacional del ahorro|itau|credifamilia)[.!]*$/.test(normalized)){
+    if(!question && /^(?:(?:(?:es |tengo )?(?:un |el |mi )?(?:credito hipotecario|credito de vivienda|leasing habitacional|hipotecario)\s+)?con (?:el )?(?:banco )?)?(?:bbva(?: colombia)?|bancolombia|davivienda|banco de bogota|banco bogota|banco de occidente|banco caja social|banco popular|banco agrario|av villas|fna|fondo nacional del ahorro|itau|credifamilia)[.!]*$/.test(normalized)){
       updates.rch_banco=text.trim();updates.banco_entidad=text.trim();
     }
     // A customer can correct a typo in a second consecutive message before the
