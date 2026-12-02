@@ -1,3 +1,8 @@
+## V1.2.2 — 02/12/2026
+- «¿Te es posible?» tras «aumentar tu cuota» se reconoce como la pregunta de la cuota; «Si dale», «Dale» o «Sí, puedo aumentar la cuota» ya no repiten la pregunta (caso Carlos Vargas).
+- Tiempos en palabras y en cuotas («dos meses», «24 cuotas»), los dos tiempos en una respuesta («20 años y he pagado dos cuotas») y el dato antes de una pregunta del cliente («Dos meses, …¿se puede hoy?») abren la agenda en vez de volver a preguntar (caso Sandra).
+- Si eligió «1» y acepta la insolvencia que le ofrece el asistente, la línea pasa a PNNC (caso Mariela).
+
 ## V1.2.1 — 01/12/2026
 - La respuesta a la plantilla más reciente («1»/«2», «reducción», «insolvencia») decide `linea_interes`, aunque la IA haya capturado RCH del historial de un contacto que vuelve.
 

@@ -7,10 +7,18 @@ const known = value => {
 };
 const binary = value => /^(?:si|true|1)$/.test(normalize(value)) ? true : /^(?:no|false|0)$/.test(normalize(value)) ? false : null;
 
+const NUMBER_WORDS = { un:1, uno:1, una:1, dos:2, tres:3, cuatro:4, cinco:5, seis:6, siete:7, ocho:8, nueve:9, diez:10,
+  once:11, doce:12, trece:13, catorce:14, quince:15, dieciseis:16, diecisiete:17, dieciocho:18, diecinueve:19, veinte:20,
+  veinticinco:25, treinta:30 };
+// «dos meses», «quince años»: números escritos en palabras pasan a cifras.
+export const numberWords = text => String(text).replace(/\b(?:un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieciseis|diecisiete|dieciocho|diecinueve|veinte|veinticinco|treinta)\b(?=\s*(?:anos?|mes(?:es)?|cuotas?)\b|\s*$)/g, word => String(NUMBER_WORDS[word]));
+
 export function durationMonths(value, { bareYears = false } = {}) {
   let text = known(value);
   if (!text) return null;
-  text = text.replace(/^(?:hace|llevo|desde hace)\s+/, '').replace(/\bun\s+ano\b/g,'1 ano');
+  text = numberWords(text.replace(/^(?:hace|llevo|desde hace)\s+/, '').replace(/\bun\s+ano\b/g,'1 ano'))
+    // Las cuotas del crédito son mensuales: «2 cuotas» son 2 meses.
+    .replace(/^(\d+)\s*cuotas?(?:\s+pagad[ao]s)?$/, '$1 meses');
   const composite = text.match(/^(\d+)\s*anos?\s*(?:y\s*)?(\d+)\s*mes(?:es)?$/);
   const half = text.match(/^(\d+)\s*anos?\s+y\s+medio$/);
   const simple = text.match(/^(\d+(?:[.,]\d+)?)\s*(anos?|mes(?:es)?)$/);

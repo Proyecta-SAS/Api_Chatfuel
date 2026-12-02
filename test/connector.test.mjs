@@ -1633,3 +1633,12 @@ test('V1.2.1: «1» tras la plantilla sigue en RCH y sin plantilla no cambia nad
   assert.equal(templateLine([{__typename:'WhatsAppInTextMessage',text:'2'}]),null);
   assert.equal(templateLine([{__typename:'WhatsAppInTextMessage',text:'hola'},{__typename:'WhatsAppOutTemplateMessage'}]),null);
 });
+test('V1.2.2: eligió «1» y acepta la insolvencia que le ofrece el asistente (caso Mariela)',async()=>{
+  const { templateLine } = await import('../src/calendar/eligibility.js');
+  const inc=text=>({__typename:'WhatsAppInTextMessage',text}), bot=text=>({__typename:'WhatsAppOutTextMessage',text});
+  const offer=bot('Entiendo 😊 Esas deudas no son de vivienda. ¿Quieres que revisemos tu caso por el proceso de insolvencia?');
+  const base=[bot('¡Súper! ¿Con qué banco tienes tu crédito hipotecario o leasing habitacional?'),inc('1'),{__typename:'WhatsAppOutTemplateMessage'}];
+  assert.equal(templateLine([inc('Sí, por favor'),offer,inc('Con cinco financieras'),...base]),'PNNC');
+  assert.equal(templateLine([inc('No gracias'),offer,inc('Con cinco financieras'),...base]),'RCH');
+  assert.equal(templateLine([inc('Sí'),bot('¿Tienes reportes negativos en centrales de riesgo?'),inc('Bancolombia'),...base]),'RCH');
+});

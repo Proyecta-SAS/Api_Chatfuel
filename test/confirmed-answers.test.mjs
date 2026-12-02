@@ -93,3 +93,26 @@ test('el banco actual de campaña reemplaza uno antiguo aunque la plantilla no s
     incoming('Bancolombia'),{__typename:'WhatsAppOutTemplateMessage'},incoming('BBVA'),
   ]),{rch_banco:'Bancolombia',banco_entidad:'Bancolombia'});
 });
+
+test('V1.2.2: el «¿Te es posible?» de la cuota recibe el sí (caso Carlos Vargas)',()=>{
+  const cuota=()=>out('El paso a seguir es validar si puedes aumentar mínimamente tu cuota mensual. ¿Te es posible? 🤝');
+  for(const text of ['Si dale','Si','Sí, claro','Dale','Si puedo aumentar la cuota']){
+    assert.deepEqual(reconcileQuestionnaireTimes({},[incoming(text),cuota()]),{rch_puede_aumentar_cuota:'si'});
+  }
+  assert.deepEqual(reconcileQuestionnaireTimes({},[incoming('No puedo'),cuota()]),{rch_puede_aumentar_cuota:'no'});
+  assert.deepEqual(reconcileQuestionnaireTimes({},[incoming('¿Cuánto más?'),cuota()]),{});
+});
+
+test('V1.2.2: tiempos en palabras, en cuotas y con una pregunta del cliente (caso Sandra)',()=>{
+  const combined=()=>out('Genial 😊 ¿a cuántos años sacaste el crédito y cuánto tiempo llevas pagando? Por ejemplo: 20 años y llevo 5 pagando.');
+  assert.deepEqual(reconcileQuestionnaireTimes({},[incoming('20 años y he pagado dos cuotas'),combined()]),
+    {rch_plazo_inicial:'20 años',rch_tiempo_pagando:'2 meses'});
+  assert.deepEqual(reconcileQuestionnaireTimes({},[incoming('20 años y llevo 5'),combined()]),
+    {rch_plazo_inicial:'20 años',rch_tiempo_pagando:'5 años'});
+  assert.deepEqual(reconcileQuestionnaireTimes({},[incoming('20 años'),combined()]),{});
+  const paidQuestion=()=>out('¿Cuánto tiempo llevas pagando tu crédito? Puedes indicarlo en años o meses.');
+  assert.deepEqual(reconcileQuestionnaireTimes({},[incoming('Dos meses, si puedo reunirme por videollamada, se puede hoy a eso de las 4:00 pm?'),paidQuestion()]),
+    {rch_tiempo_pagando:'2 meses'});
+  assert.deepEqual(reconcileQuestionnaireTimes({},[incoming('24 cuotas'),paidQuestion()]),{rch_tiempo_pagando:'2 años'});
+  assert.deepEqual(reconcileQuestionnaireTimes({},[incoming('Unos meses, ¿por qué?'),paidQuestion()]),{});
+});

@@ -1,4 +1,4 @@
-import { durationMonths } from './rchEligibility.js';
+import { durationMonths, numberWords } from './rchEligibility.js';
 const normalize=value=>String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 
 // Operational closure only: do not infer a customer's financial attributes
@@ -22,12 +22,23 @@ function questionField(text){
   if(/(?:con que|cual).*banco|(?:banco|entidad).*credito/.test(t))return 'rch_banco';
   if(/reportes? negativos?/.test(t))return 'rch_reportes_negativos';
   if(/aument(?:ar|ando).*cuota/.test(t))return 'rch_puede_aumentar_cuota';
-  if(/(?:plazo\s+(?:original|inicial)|anos.*(?:tomaste|adquiriste|originalmente)|(?:credito|prestamo).*fue (?:tomado|adquirido) a \d+ anos?)/.test(t))return 'rch_plazo_inicial';
+  // «…validar si puedes aumentar tu cuota mensual. ¿Te es posible?»: la
+  // pregunta corta se refiere a la frase anterior (caso Carlos Vargas).
+  if(/^(?:te es posible|es posible|puedes|podrias)\b/.test(t) && /aument(?:ar|ando).*cuota/.test(normalize(text)))return 'rch_puede_aumentar_cuota';
+  // Plazo y tiempo pagando en la misma pregunta (flujo 30/11).
+  if(/anos.*(?:sacaste|tomaste|adquiriste|originalmente)/.test(t) && /pagando/.test(t))return 'rch_terminos';
+  if(/(?:plazo\s+(?:original|inicial)|anos.*(?:sacaste|tomaste|adquiriste|originalmente)|(?:credito|prestamo).*fue (?:tomado|adquirido) a \d+ anos?)/.test(t))return 'rch_plazo_inicial';
   if(/(?:cuanto tiempo|hace cuanto|cuantos anos).*pagando|\bllevas\b.*\bpagando\b/.test(t))return 'rch_tiempo_pagando';
   return null;
 }
 function answer(text,field){
-  if(/[?¿]/.test(text))return null;
+  if(/[?¿]/.test(text)){
+    // «Dos meses, si puedo reunirme… ¿se puede hoy?»: el dato va antes de la
+    // pregunta del cliente (caso Sandra). Solo se toma si es un tiempo exacto.
+    const first=String(text).split(/[,;]/)[0];
+    return ['rch_plazo_inicial','rch_tiempo_pagando'].includes(field) && first!==text && !/[?¿]/.test(first)
+      && durationMonths(normalize(first).replace(/[.!]+$/,''),{bareYears:field==='rch_plazo_inicial'})!==null ? answer(first,field) : null;
+  }
   if(field==='rch_banco'){
     const bank=String(text).trim();
     if(!bank||bank.length>180||/\b(?:agend|reserv|asesor|empez|reinici)/.test(normalize(bank)))return null;
@@ -41,6 +52,7 @@ function answer(text,field){
     const t=normalize(text).replace(/[.!¡,;:]/g,' ').replace(/\s+/g,' ').trim();
     if(/^(?:si+|si+ claro|claro|claro que si|si por supuesto|si tengo|si los tengo|si puedo|puedo)$/.test(t))return 'si';
     if(field==='rch_puede_aumentar_cuota' && /^(?:si+\s+)?(?:podria|podemos|puedo)(?:\s+(?:hacerlo|aumentar(?:la)?|un poco|claro|sin problema))?$/.test(t))return 'si';
+    if(field==='rch_puede_aumentar_cuota' && /^(?:si+\s+)?(?:dale|de una|obvio|por supuesto|claro(?: que si)?|senor|senora|senorita|(?:si+\s+)?puedo aumentar(?: la)?(?: cuota)?)$/.test(t))return 'si';
     if(/^(?:no+|no+ limpio|no tengo|no los tengo|no puedo|no me es posible)$/.test(t))return 'no';
     if(field==='rch_reportes_negativos'&&/^(?:tengo reportes negativos|si tengo reportes negativos|estoy reportado|estoy reportada)$/.test(t))return 'si';
     if(field==='rch_reportes_negativos'&&/^(?:no tengo reportes negativos|estoy limpio|estoy limpia)$/.test(t))return 'no';
@@ -55,6 +67,20 @@ function answer(text,field){
   if(months!==null)return months%12===0?`${months/12} años`:`${months} meses`;
   if(/\b(?:aproximadamente|creo|no se|no recuerdo|entre|unos|tal vez)\b/.test(t))return t;
   return null;
+}
+
+// «20 años y he pagado dos cuotas», «20 años y llevo 5»: los dos tiempos en
+// una sola respuesta a la pregunta combinada. Sin los dos, no se guarda nada.
+function terms(text){
+  if(/[?¿]/.test(text))return {};
+  const t=numberWords(normalize(text).replace(/[.!]+$/,'').replace(/\s+/g,' ').trim());
+  const m=t.match(/^(?:lo (?:saque|tome) a |a |de )?(\d+) anos?\s*(?:,|y)?\s*(?:ya\s+)?(?:llevo|he pagado|pague|tengo|voy en|voy)?\s*(?:pagando\s+)?(\d+)(?:\s*(anos?|mes(?:es)?|cuotas?))?(?:\s+pagad[oa]s|\s+pagando)?$/);
+  if(!m)return {};
+  const original=Number(m[1])*12;
+  const paid=durationMonths(`${m[2]} ${m[3]||'anos'}`);
+  if(!original||original>600||paid===null||paid>original)return {};
+  const fmt=months=>months%12===0?`${months/12} años`:`${months} meses`;
+  return {rch_plazo_inicial:fmt(original),rch_tiempo_pagando:fmt(paid)};
 }
 
 function explicitProduct(text) {
@@ -95,6 +121,7 @@ export function reconcileQuestionnaireTimes(fields,messages=[]){
       // Requesting a new loan does not establish whether another housing loan exists.
       if(product!=='solicitud de credito nuevo')updates.obligacion_vivienda_activa='no';
     }
+    else if(question==='rch_terminos'){Object.assign(updates,terms(text));}
     else if(question){const value=answer(text,question);if(value!==null){updates[question]=value;if(question==='rch_banco')updates.banco_entidad=value;}}
     // Campaign greetings can be template nodes without readable question text.
     // Only an unambiguous standalone entity is recovered in that situation.
