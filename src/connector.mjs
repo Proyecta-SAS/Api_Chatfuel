@@ -7,7 +7,7 @@ import { PNNC_QUESTION_FIELDS, PNNC_POLICY_VERSION } from './calendar/pnncEligib
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.2.7';
+export const RELEASE_VERSION = '1.2.8';
 const NATURAL_BOOKING_REPLY_WAIT_MS = 10_000;
 // A full contact scan can take several minutes; an accepted invitation must
 // still be found. Intent hashes keep each message from routing twice.
@@ -646,7 +646,8 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
       for (const [title, isMorning] of [['En la mañana', true], ['En la tarde', false]]) {
         const group = numbered.filter(({ slot }) => dateAt(slot.startAt) === date
           && (Number(timeAt(slot.startAt).slice(0, 2)) < 12) === isMorning);
-        if (group.length) lines.push(`${title}: ${group.map(({ slot, number }) => `${number}) ${hour12(slot.startAt)}`).join(' · ')}`);
+        // V1.2.8: un horario por renglón, como DalIA.
+        if (group.length) lines.push(`${title}:`, ...group.map(({ slot, number }) => `${number}. ${hour12(slot.startAt)}`));
       }
     }
     lines.push('\nRespóndeme con el número o con el día y la hora que prefieras.');

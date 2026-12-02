@@ -1,3 +1,6 @@
+## V1.2.8 — 02/12/2026
+- Los horarios se muestran uno por renglón («1. 9:00 a. m.»), como en DalIA.
+
 ## V1.2.7 — 02/12/2026
 - «¿Te comparto la agenda?» es una pregunta: la agenda se abre cuando el cliente acepta, no con cualquier respuesta.
 

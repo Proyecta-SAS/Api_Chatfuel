@@ -865,8 +865,8 @@ test('al aceptar la cita ofrece de una vez hasta ocho horarios reales en 12 hora
   assert.ok(state.slots.length > 0 && state.slots.length <= 8);
   assert.ok(state.slots.every(s => Date.parse(s.startAt) <= START + 48 * 3_600_000));
   assert.match(offer.message, /^🗓️ Estos son los horarios disponibles para tu asesoría virtual de 30 minutos \(hora de Colombia\):/);
-  assert.match(offer.message, /\nMañana, miércoles 4 de noviembre\nEn la mañana: 1\) 9:00 a\. m\. · 2\) 10:20 a\. m\.\nEn la tarde: 3\) 1:00 p\. m\. · 4\) 2:20 p\. m\./);
-  assert.match(offer.message, /\nJueves 5 de noviembre\nEn la mañana: 5\) 10:00 a\. m\. · 6\) 11:20 a\. m\.\nEn la tarde: 7\) 2:00 p\. m\. · 8\) 3:20 p\. m\./);
+  assert.match(offer.message, /\nMañana, miércoles 4 de noviembre\nEn la mañana:\n1\. 9:00 a\. m\.\n2\. 10:20 a\. m\.\nEn la tarde:\n3\. 1:00 p\. m\.\n4\. 2:20 p\. m\./);
+  assert.match(offer.message, /\nJueves 5 de noviembre\nEn la mañana:\n5\. 10:00 a\. m\.\n6\. 11:20 a\. m\.\nEn la tarde:\n7\. 2:00 p\. m\.\n8\. 3:20 p\. m\./);
   assert.match(offer.message, /Si no puedes ninguno de estos días, puede ser la próxima semana: dime qué día te queda bien y te agendo\./);
   assert.doesNotMatch(offer.message, /\b(?:0\d|1\d|2[0-3]):\d\d\b(?! [ap]\. m\.)/);
   assert.doesNotMatch(offer.message, /mañana o en la tarde|Qué día|nombre completo|ciudad|AGENDAR/);
@@ -895,7 +895,7 @@ test('sin espacios en 48 horas ofrece los siguientes disponibles y lo dice', asy
   const f = fixture({ availabilitySlots: later });
   const offer = await f.request('start');
   assert.match(offer.message, /No encontré espacios en las próximas 48 horas/);
-  assert.match(offer.message, /Lunes 9 de noviembre\nEn la mañana: 1\) 9:00 a\. m\.\nEn la tarde: 2\) 2:00 p\. m\./);
+  assert.match(offer.message, /Lunes 9 de noviembre\nEn la mañana:\n1\. 9:00 a\. m\.\nEn la tarde:\n2\. 2:00 p\. m\./);
   assert.equal(f.bookings().length, 0);
 });
 
@@ -1099,7 +1099,7 @@ test('pedir noche en la lista explica el horario y deja las mismas opciones sin 
   const f=fixture();await f.request('start');
   const response=await f.request('step','en la noche');
   assert.match(response.message,/No tenemos horarios nocturnos/);assert.match(response.message,/8:30/);assert.match(response.message,/5:00/);
-  assert.match(response.message,/1\) 9:00 a\. m\./);
+  assert.match(response.message,/1\. 9:00 a\. m\./);
   assert.equal(stateOf(f).step,'choose');assert.equal(f.bookings().length,0);
   assert.match((await f.request('step','1')).message,/Confirmamos tu asesoría/);assert.equal(f.bookings().length,0);
 });
