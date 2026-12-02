@@ -7,7 +7,7 @@ import { PNNC_QUESTION_FIELDS, PNNC_POLICY_VERSION } from './calendar/pnncEligib
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.2.9';
+export const RELEASE_VERSION = '1.2.10';
 const NATURAL_BOOKING_REPLY_WAIT_MS = 10_000;
 // A full contact scan can take several minutes; an accepted invitation must
 // still be found. Intent hashes keep each message from routing twice.
@@ -1462,7 +1462,8 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
       lastPromptAt:prompts[0]?.sentTime || null,
       incoming:conversation.messages.edges.some(e=>e.node.__typename.startsWith('WhatsAppIn')),
       appointment:yes(fields.bitrix_reserva_pendiente) || ['booking','confirmed','check_pending'].includes(state?.step),
-      rejected:evaluateEligibility(fields).status==='NO_APLICA' || conversationScopeClosed(messages),
+      // V1.2.10: en seguimiento por mora reciente tampoco se insiste.
+      rejected:['NO_APLICA','SEGUIMIENTO'].includes(evaluateEligibility(fields).status) || conversationScopeClosed(messages),
       optOut:fields.seguimiento_detener==='si' || incoming.some(m=>explicitOptOut(m.text))};
   };
   handle.stopFollowup = async contactId => {

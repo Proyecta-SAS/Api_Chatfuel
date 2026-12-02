@@ -17,7 +17,10 @@ const ok = { linea_interes: 'PNNC', pnnc_monto_entidades: '50', pnnc_deudas_mora
 test('filtro de insolvencia', () => {
   assert.equal(evaluatePnncEligibility(ok).status, 'APLICA');
   assert.equal(evaluatePnncEligibility({ ...ok, pnnc_monto_entidades: '34' }).reason, 'PNNC_AMOUNT_BELOW_MINIMUM');
+  assert.equal(evaluatePnncEligibility({ ...ok, pnnc_deudas_mora: '0' }).status, 'SEGUIMIENTO');
   assert.equal(evaluatePnncEligibility({ ...ok, pnnc_deudas_mora: '0' }).reason, 'PNNC_ARREARS_UNDER_90_DAYS');
+  assert.equal(evaluatePnncEligibility({ ...ok, pnnc_deudas_mora: '0 al dia' }).status, 'NO_APLICA');
+  assert.equal(evaluatePnncEligibility({ ...ok, pnnc_deudas_mora: '0 al dia' }).reason, 'PNNC_NO_ARREARS');
   assert.equal(evaluatePnncEligibility({ ...ok, pnnc_deudas_mora: '1' }).reason, 'PNNC_SINGLE_OBLIGATION_IN_ARREARS');
   assert.equal(evaluatePnncEligibility({ ...ok, pnnc_acreedores: '1' }).reason, 'PNNC_SINGLE_CREDITOR');
   assert.equal(evaluatePnncEligibility({ ...ok, pnnc_monto_mora: '20' }).reason, 'PNNC_ARREARS_BELOW_HALF');

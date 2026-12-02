@@ -47,7 +47,10 @@ export function evaluatePnncEligibility(fields = {}) {
   const result = (status, reason, missing = []) => ({ status, reason, missing, amount, overdueCount, overdueAmount,
     creditors, policyVersion: PNNC_POLICY_VERSION });
   if (amount !== null && amount < PNNC_MINIMUM_MILLIONS) return result('NO_APLICA', 'PNNC_AMOUNT_BELOW_MINIMUM');
-  if (overdueCount === 0) return result('NO_APLICA', 'PNNC_ARREARS_UNDER_90_DAYS');
+  // V1.2.10 (Entrenamiento Setter PNNC): al día con todo no califica; con
+  // atraso de menos de 90 días «se nutre y se recontacta», sin descartar.
+  if (overdueCount === 0) return /\bal dia\b|\bno debo\b/.test(normalize(fields.pnnc_deudas_mora))
+    ? result('NO_APLICA', 'PNNC_NO_ARREARS') : result('SEGUIMIENTO', 'PNNC_ARREARS_UNDER_90_DAYS');
   const missing = [];
   if (amount === null) missing.push('pnnc_monto_entidades');
   if (overdueCount === null) missing.push('pnnc_deudas_mora');
@@ -63,9 +66,10 @@ export function evaluatePnncEligibility(fields = {}) {
 export function pnncEligibilityMessage(result) {
   const declines = {
     PNNC_AMOUNT_BELOW_MINIMUM: 'Gracias por contarme 💛. Por ahora tu caso no cumple el monto mínimo con el que trabajamos este proceso, pero quedas registrado y, si tu situación cambia, aquí estamos para revisarlo.',
-    PNNC_ARREARS_UNDER_90_DAYS: 'Gracias por contarme 💛. Por ahora tu caso aún no cumple el tiempo de mora que pide la ley, pero puede cumplirlo pronto. Quedas registrado y, si tu situación cambia, aquí estamos para revisarlo.',
+    PNNC_NO_ARREARS: 'Gracias por contarme 💛. Este proceso es para personas que ya no pueden cumplir con sus deudas y están en mora, así que hoy tu caso no cumple los requisitos. Quedas registrado y, si tu situación cambia, aquí estamos para revisarlo.',
   };
   if (result.status === 'NO_APLICA') return declines[result.reason];
+  if (result.status === 'SEGUIMIENTO') return 'Gracias por contarme 💛. Por ahora tu caso aún no cumple el tiempo de mora que pide la ley, pero puede cumplirlo pronto. ¿Te parece si te escribo en unas semanas para revisarlo?';
   if (result.status === 'POR_EVALUAR') return 'Gracias por la información 😊. Tu caso tiene algunos detalles que prefiero que revise una persona de nuestro equipo; te escribirá por este mismo chat.';
   return ({
     pnnc_monto_entidades: '¿Cuánto suman aproximadamente todas tus deudas con bancos y entidades, sin contar intereses?',

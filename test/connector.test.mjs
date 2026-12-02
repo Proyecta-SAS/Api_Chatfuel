@@ -1575,9 +1575,11 @@ test('V1.2.0: insolvencia agenda con su ficha y su confirmación, sin marcarla c
   assert.equal(f.bookings().length,1);
 });
 test('V1.2.0: insolvencia bajo el mínimo o sin mora no consulta la agenda',async()=>{
-  for(const [patch,pattern] of [[{pnnc_monto_entidades:'20 palos'},/monto mínimo/],[{pnnc_deudas_mora:'ninguna'},/tiempo de mora/]]){
+  // V1.2.10: «ninguna» (atraso reciente) queda en seguimiento; «al día» no aplica.
+  for(const [patch,pattern,status] of [[{pnnc_monto_entidades:'20 palos'},/monto mínimo/,'NO_APLICA'],
+    [{pnnc_deudas_mora:'ninguna'},/tiempo de mora/,'SEGUIMIENTO'],[{pnnc_deudas_mora:'0 al dia'},/están en mora/,'NO_APLICA']]){
     const f=fixture({initial:{...PNNC,...patch}});const result=await f.request('start');
-    assert.match(result.message,pattern);assert.equal(f.fields.pnnc_estado_elegibilidad,'NO_APLICA');
+    assert.match(result.message,pattern);assert.equal(f.fields.pnnc_estado_elegibilidad,status);
     assert.equal(f.calls.filter(c=>c.url.endsWith('/availability')).length,0);assert.equal(f.bookings().length,0);
   }
 });

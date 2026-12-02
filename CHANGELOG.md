@@ -1,3 +1,6 @@
+## V1.2.10 — 02/12/2026
+- Insolvencia: al día con todo pasa a NO APLICA; atraso de menos de 3 meses queda en seguimiento sin descartar (Entrenamiento Setter PNNC).
+
 ## V1.2.9 — 02/12/2026
 - Insolvencia: el conector lee del chat monto, deudas en mora y entidades aunque la IA no guarde los atributos, para descartar y mover a NO APLICA.
 

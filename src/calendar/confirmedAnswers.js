@@ -45,7 +45,7 @@ function pnncArrears(text){
   const none=/^(?:ninguna|ninguno|cero|0)\b|\b(?:estoy al dia|todas? (?:estan )?al dia)\b/.test(t);
   const count=none?0:countOf(head);
   if(count===null)return {};
-  const out={pnnc_deudas_mora:String(count)};
+  const out={pnnc_deudas_mora:count===0&&/\b(?:al dia|no debo)\b/.test(t)?'0 al dia':String(count)};
   const rest=tail.join(' ').replace(/\b(?:suman|son|como|unos|mas de|cerca de|aproximadamente|mas o menos|de)\b/g,' ');
   const amount=count>0&&rest.trim()?amountMillions(rest):null;
   if(amount!==null)out.pnnc_monto_mora=`${amount} millones`;

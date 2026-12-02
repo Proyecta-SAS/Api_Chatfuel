@@ -143,6 +143,8 @@ test('V1.2.9: insolvencia se lee del chat aunque la IA no guarde los atributos (
   assert.equal(evaluateEligibility(real).status,'APLICA');
   for(const pairs of [[[Q1,'20 millones']],[[Q1,'como 20 palos']],[[Q1,'40 millones'],[Q2,'solo con personas particulares']],
     [[Q1,'50 millones'],[Q2,'bancos'],[Q3,'Ninguna, estoy al día']]]) assert.equal(evaluateEligibility(read(pairs)).status,'NO_APLICA');
+  // V1.2.10: atraso de menos de 3 meses queda en seguimiento, sin descartar.
+  assert.equal(evaluateEligibility(read([[Q1,'50 millones'],[Q2,'bancos'],[Q3,'ninguna, apenas me atrasé este mes']])).status,'SEGUIMIENTO');
   for(const text of ['jajaja que','¿cuánto cobran?']) assert.equal(evaluateEligibility(read([[Q1,text]])).status,'PENDIENTE');
   assert.equal(evaluateEligibility(read([[Q1,'60 millones'],[Q2,'bancos'],[Q3,'una, de 50 millones'],[Q4,'2']])).status,'POR_EVALUAR');
 });
