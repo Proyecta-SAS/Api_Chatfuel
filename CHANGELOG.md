@@ -1,3 +1,6 @@
+## V1.2.7 — 02/12/2026
+- «¿Te comparto la agenda?» es una pregunta: la agenda se abre cuando el cliente acepta, no con cualquier respuesta.
+
 ## V1.2.6 — 02/12/2026
 - La cita se vincula a la negociación abierta de Chatfuel con ese teléfono (CAMPAÑAS CHATFUEL, CHATFUEL PNNC o Gestión Setter Chatfuel; la más reciente) aunque no tenga el robot de registro.
 - Un teléfono registrado en varias negociaciones usa la más reciente en lugar de quedar ambiguo.

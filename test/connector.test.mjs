@@ -1624,3 +1624,12 @@ test('V1.2.2: eligió «1» y acepta la insolvencia que le ofrece el asistente (
   assert.equal(templateLine([inc('No gracias'),offer,inc('Con cinco financieras'),...base]),'RCH');
   assert.equal(templateLine([inc('Sí'),bot('¿Tienes reportes negativos en centrales de riesgo?'),inc('Bancolombia'),...base]),'RCH');
 });
+
+test('V1.2.7: «¿Te comparto la agenda?» espera un sí; la frase afirmativa sigue abriendo la agenda',async()=>{
+  const {AI_BOOKING_HANDOFF_FOR_TEST:re,offersBookingForTest:offers}=await import('../src/connector.mjs');
+  const n=t=>t.normalize('NFD').replace(/[̀-ͯ]/g,'').trim().toLowerCase();
+  assert.equal(re.test(n('¡Listo! Tu caso se puede revisar 🤝 ¿Te comparto la agenda? 📅')),false);
+  assert.equal(re.test(n('Listo: tu caso se puede revisar. Te comparto la agenda.')),true);
+  assert.equal(re.test(n('¡Con gusto! 😊 Revisemos los horarios para tu cita')),true);
+  assert.equal(offers('¡Listo! Tu caso se puede revisar 🤝 ¿Te comparto la agenda? 📅'),true);
+});

@@ -7,14 +7,16 @@ import { PNNC_QUESTION_FIELDS, PNNC_POLICY_VERSION } from './calendar/pnncEligib
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.2.6';
+export const RELEASE_VERSION = '1.2.7';
 const NATURAL_BOOKING_REPLY_WAIT_MS = 10_000;
 // A full contact scan can take several minutes; an accepted invitation must
 // still be found. Intent hashes keep each message from routing twice.
 const NATURAL_BOOKING_MAX_AGE_MS = 30 * 60_000;
 // Gatillos aprobados de la IA para abrir la agenda: el anterior y el del flujo
 // del 30/11 («…videollamada… Te comparto la agenda»).
-const AI_BOOKING_HANDOFF = /\brevisemos los horarios para tu cita\b|\bte comparto (?:la|mi) agenda\b/;
+// V1.2.7: «¿Te comparto la agenda?» es una pregunta; solo un sí la acepta.
+const AI_BOOKING_HANDOFF = /\brevisemos los horarios para tu cita\b|\bte comparto (?:la|mi) agenda\b(?![^.!\n]*\?)/;
+export const AI_BOOKING_HANDOFF_FOR_TEST = AI_BOOKING_HANDOFF;
 // Cheap pre-filter before reading a conversation: answers that may accept an
 // invitation, including a yes with a day («si para el miercoles»).
 const mayAnswerInvitation = value => /\b(?:si|dale|claro|listo|ok|okey|bueno|perfecto|de acuerdo|me parece|muy bien|excelente|tiempo|ahora|agend\w*|cita|horarios?|lunes|martes|miercoles|jueves|viernes|manana|tarde)\b/
@@ -277,9 +279,11 @@ function confirmBooking(value) {
     +'genial|ok|okay|okey|por favor|muy bien|excelente';
   return new RegExp(`^(?:${affirmative})(?: (?:${affirmative}|porfa|gracias|muchas gracias|senor|senora|senorita))*$`).test(text);
 }
+export { offersBooking as offersBookingForTest };
 function offersBooking(value) {
   const text = normalize(value);
   if (!/[¿?]/.test(text) || /\b(?:no|nunca)\b[^?!.]{0,70}\b(?:agend|coordin|organiz|program|reserv)/.test(text)) return false;
+  if (/\bte comparto (?:la|mi) agenda\b[^.!\n]*\?/.test(text)) return true;
   return /\b(?:quiere|quieres|desea|deseas|le gustaria|te gustaria|podemos)\b[^?!.]{0,100}\b(?:agendar|coordinar|organizar|organicemos|agendemos|coordinemos|programar|reservar)\b[^?!.]{0,80}\b(?:llamada|cita|asesoria|reunion)\b/.test(text)
     || /\b(?:agendamos|coordinamos|organizamos|programamos|le agendo|te agendo)\b[^?!.]{0,80}\b(?:llamada|cita|asesoria|reunion)\b/.test(text);
 }

@@ -1,4 +1,4 @@
-# Api_Chatfuel — V1.2.6
+# Api_Chatfuel — V1.2.7
 
 V1.2.0 agrega la línea de insolvencia (PNNC) con la misma agenda de 30 minutos: el prompt combinado guarda `linea_interes=PNNC` y los datos `pnnc_*`, el conector aplica el filtro de insolvencia (35 millones con entidades, 2 o más deudas con más de 3 meses de mora, 2 o más entidades y mora de al menos la mitad), pasa a una persona los casos en duda y envía a Bitrix la ficha de insolvencia. También crea el lead antes de abrir la agenda para que la primera consulta no supere el límite de Chatfuel.
 
