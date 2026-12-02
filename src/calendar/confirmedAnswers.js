@@ -1,4 +1,5 @@
 import { durationMonths, numberWords } from './rchEligibility.js';
+import { amountMillions, countOf } from './pnncEligibility.js';
 const normalize=value=>String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 
 // Operational closure only: do not infer a customer's financial attributes
@@ -19,6 +20,12 @@ function questionField(text){
   // An acknowledgement can mention the original term before asking time paid.
   // Only the question itself identifies the field answered by the customer.
   const t=normalize(text.slice(text.lastIndexOf('¿')+1));
+  // V1.2.9: insolvencia. La IA de Chatfuel no siempre guarda estos datos
+  // (caso ***3005), así que el conector los lee de la respuesta a cada pregunta.
+  if(/cuantas de esas deudas.*(?:3|tres) meses/.test(t))return 'pnnc_mora';
+  if(/cuanto suman.*tus deudas|incluye todas tus deudas/.test(t))return 'pnnc_monto_entidades';
+  if(/(?:bancos|entidades).*(?:personas|particulares)/.test(t))return 'pnnc_tipo_acreedor';
+  if(/cuantas entidades/.test(t))return 'pnnc_acreedores';
   if(/(?:con que|cual).*banco|(?:banco|entidad).*credito/.test(t))return 'rch_banco';
   if(/reportes? negativos?/.test(t))return 'rch_reportes_negativos';
   if(/aument(?:ar|ando).*cuota/.test(t))return 'rch_puede_aumentar_cuota';
@@ -30,6 +37,35 @@ function questionField(text){
   if(/(?:plazo\s+(?:original|inicial)|anos.*(?:sacaste|tomaste|adquiriste|originalmente)|(?:credito|prestamo).*fue (?:tomado|adquirido) a \d+ anos?)/.test(t))return 'rch_plazo_inicial';
   if(/(?:cuanto tiempo|hace cuanto|cuantos anos).*pagando|\bllevas\b.*\bpagando\b/.test(t))return 'rch_tiempo_pagando';
   return null;
+}
+// «3 y suman más de 40 millones», «dos, suman como 30», «ninguna, estoy al día».
+function pnncArrears(text){
+  const t=normalize(text).replace(/[.!]+$/,'');
+  const [head,...tail]=t.split(/\s*(?:,|;|\by\b(?=\s*(?:suman|son|como|unos|mas|cerca|aprox|\$?\d)))\s*/);
+  const none=/^(?:ninguna|ninguno|cero|0)\b|\b(?:estoy al dia|todas? (?:estan )?al dia)\b/.test(t);
+  const count=none?0:countOf(head);
+  if(count===null)return {};
+  const out={pnnc_deudas_mora:String(count)};
+  const rest=tail.join(' ').replace(/\b(?:suman|son|como|unos|mas de|cerca de|aproximadamente|mas o menos|de)\b/g,' ');
+  const amount=count>0&&rest.trim()?amountMillions(rest):null;
+  if(amount!==null)out.pnnc_monto_mora=`${amount} millones`;
+  return out;
+}
+function pnncAnswer(text,field){
+  if(/[?¿]/.test(text))return {};
+  const t=normalize(text).replace(/[.!]+$/,'');
+  if(field==='pnnc_mora')return pnncArrears(text);
+  if(field==='pnnc_monto_entidades'){
+    const amount=amountMillions(t.replace(/\b(?:o mas|mas o menos|aproximadamente|como|unos|cerca de)\b/g,' '));
+    return amount===null?{}:{pnnc_monto_entidades:`${amount} millones`};
+  }
+  if(field==='pnnc_tipo_acreedor'){
+    const people=/\b(?:personas?|particulares?|familiares?|amigos?|conocidos?|prestamistas?|gota a gota)\b/.test(t);
+    const entities=/\b(?:bancos?|entidades?|financieras?|cooperativas?|tarjetas?|almacen(?:es)?|libranzas?)\b/.test(t);
+    return people&&!entities&&/\b(?:solo|solamente|unicamente|todas?)\b/.test(t)?{pnnc_monto_entidades:'0'}:{};
+  }
+  if(field==='pnnc_acreedores'){const n=countOf(t);return n===null?{}:{pnnc_acreedores:String(n)};}
+  return {};
 }
 function answer(text,field){
   if(/[?¿]/.test(text)){
@@ -125,6 +161,7 @@ export function reconcileQuestionnaireTimes(fields,messages=[]){
       if(product!=='solicitud de credito nuevo')updates.obligacion_vivienda_activa='no';
     }
     else if(question==='rch_terminos'){Object.assign(updates,terms(text));}
+    else if(question?.startsWith('pnnc_')){Object.assign(updates,pnncAnswer(text,question));}
     else if(question){const value=answer(text,question);if(value!==null){updates[question]=value;if(question==='rch_banco')updates.banco_entidad=value;}}
     // Campaign greetings can be template nodes without readable question text.
     // Only an unambiguous standalone entity is recovered in that situation.

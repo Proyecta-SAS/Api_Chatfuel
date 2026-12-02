@@ -1,3 +1,6 @@
+## V1.2.9 — 02/12/2026
+- Insolvencia: el conector lee del chat monto, deudas en mora y entidades aunque la IA no guarde los atributos, para descartar y mover a NO APLICA.
+
 ## V1.2.8 — 02/12/2026
 - Los horarios se muestran uno por renglón («1. 9:00 a. m.»), como en DalIA.
 

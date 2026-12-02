@@ -131,3 +131,18 @@ test('V1.2.5: descartes reales que el bot hizo y el conector no leía (02/12)',(
     assert.notEqual(evaluateEligibility(reconcileQuestionnaireTimes({},messages)).status,'NO_APLICA',messages[0].text);
   }
 });
+
+test('V1.2.9: insolvencia se lee del chat aunque la IA no guarde los atributos (caso ***3005)',()=>{
+  const Q1='Cuéntame 😊 ¿cuánto suman aproximadamente todas tus deudas, sin contar intereses? Por ejemplo: bancos, cooperativas, tarjetas, libranzas o almacenes.';
+  const Q2='Entiendo 🙏 ¿Esas deudas son con bancos o entidades, o también con personas particulares?';
+  const Q3='¿Cuántas de esas deudas llevan más de 3 meses sin pagarse, y cuánto suman más o menos? 📝';
+  const Q4='¿Con cuántas entidades distintas tienes deudas?';
+  const read=pairs=>({linea_interes:'PNNC',...reconcileQuestionnaireTimes({linea_interes:'PNNC'},pairs.flatMap(([q,a])=>[out(q),incoming(a)]).reverse())});
+  const real=read([[Q1,'50 millones o mas'],[Q2,'solo bancos'],[Q3,'3 y suman mas de 40 millones'],[Q4,'con 3 entidades']]);
+  assert.deepEqual(real,{linea_interes:'PNNC',pnnc_monto_entidades:'50 millones',pnnc_deudas_mora:'3',pnnc_monto_mora:'40 millones',pnnc_acreedores:'3'});
+  assert.equal(evaluateEligibility(real).status,'APLICA');
+  for(const pairs of [[[Q1,'20 millones']],[[Q1,'como 20 palos']],[[Q1,'40 millones'],[Q2,'solo con personas particulares']],
+    [[Q1,'50 millones'],[Q2,'bancos'],[Q3,'Ninguna, estoy al día']]]) assert.equal(evaluateEligibility(read(pairs)).status,'NO_APLICA');
+  for(const text of ['jajaja que','¿cuánto cobran?']) assert.equal(evaluateEligibility(read([[Q1,text]])).status,'PENDIENTE');
+  assert.equal(evaluateEligibility(read([[Q1,'60 millones'],[Q2,'bancos'],[Q3,'una, de 50 millones'],[Q4,'2']])).status,'POR_EVALUAR');
+});
