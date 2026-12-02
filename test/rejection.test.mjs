@@ -47,7 +47,7 @@ test('appointments, foreign channels, changed stages and mismatched phone number
     const f=fixture(patch);assert.equal((await f.run()).status,'skipped');assert.equal(f.writes.length,0);
   }
   const booked=fixture();booked.booking=true;assert.equal((await booked.run()).reason,'BOOKING_EXISTS');
-  const wrong=fixture({CATEGORY_ID:'8'});await assert.rejects(wrong.run(),/INVALID_REJECTION_DEAL/);assert.equal(wrong.writes.length,0);
+  const wrong=fixture({CATEGORY_ID:'97'});await assert.rejects(wrong.run(),/INVALID_REJECTION_DEAL/);assert.equal(wrong.writes.length,0);
 });
 
 test('a failed stage write can be retried without any booking or message operation',async()=>{
@@ -68,5 +68,32 @@ test('a profile correction preserves manual rejections, changed stages and appoi
     f.profile.data.rejectionSync={status:'completed',dealId:'777',stageId:REJECTION_STAGE,
       changedByAutomation:Boolean(Object.keys(patch).length)};
     assert.equal((await f.run()).status,'skipped');assert.equal(f.writes.length,0);
+  }
+});
+
+test('V1.2.3: CHATFUEL PNNC, Gestión Setter Chatfuel y PROSPECTO REDES SOCIALES RCH pasan a su NO APLICA',async()=>{
+  for(const [stage,category,target] of [['C370:UC_BWGFWH','370',REJECTION_STAGE],['C370:UC_31XNVN','370',REJECTION_STAGE],['C8:14','8','C8:23']]){
+    const f=fixture({STAGE_ID:stage,CATEGORY_ID:category});
+    const result=await f.run();
+    assert.equal(result.status,'completed');assert.equal(result.fromStageId,stage);
+    assert.equal(f.deal.STAGE_ID,target);assert.deepEqual(f.writes,[{id:'777',fields:{STAGE_ID:target}}]);
+    assert.equal((await f.run()).status,'completed');assert.equal(f.writes.length,1);
+  }
+});
+
+test('V1.2.3: etapas con una persona trabajando o del embudo comercial que no son prospecto no se tocan',async()=>{
+  for(const [stage,category] of [['C8:UC_EC3SQ6','8'],['C8:NEW','8'],['C370:UC_5SIYRO','370'],['C370:UC_P93ITE','370']]){
+    const f=fixture({STAGE_ID:stage,CATEGORY_ID:category});
+    assert.equal((await f.run()).reason,'DEAL_STAGE_CHANGED');assert.equal(f.writes.length,0);
+  }
+});
+
+test('V1.2.3: una corrección devuelve el lead a la etapa de donde salió',async()=>{
+  for(const [stage,category] of [['C370:UC_BWGFWH','370'],['C8:14','8']]){
+    const f=fixture({STAGE_ID:stage,CATEGORY_ID:category});
+    f.profile.data.rejectionSync=await f.run();
+    f.profile.data.answers=corrected;
+    const result=await f.run();
+    assert.equal(result.status,'restored');assert.equal(f.deal.STAGE_ID,stage);assert.equal(result.stageId,stage);
   }
 });

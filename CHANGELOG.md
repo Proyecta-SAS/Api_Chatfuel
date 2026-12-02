@@ -1,3 +1,8 @@
+## V1.2.3 — 02/12/2026
+- Descarte también desde CHATFUEL PNNC y Gestión Setter Chatfuel (a NO APLICA CHATFUEL) y desde PROSPECTO REDES SOCIALES RCH del embudo RCH COMERCIAL (a su NO APLICA), con la ficha en el comentario. EN PROCESO, citas y DalIA no se tocan.
+- Una corrección del cliente devuelve el lead a la etapa de donde salió.
+- Los descartes que antes no se pudieron mover por etapa o embudo se reintentan una vez.
+
 ## V1.2.2 — 02/12/2026
 - «¿Te es posible?» tras «aumentar tu cuota» se reconoce como la pregunta de la cuota; «Si dale», «Dale» o «Sí, puedo aumentar la cuota» ya no repiten la pregunta (caso Carlos Vargas).
 - Tiempos en palabras y en cuotas («dos meses», «24 cuotas»), los dos tiempos en una respuesta («20 años y he pagado dos cuotas») y el dato antes de una pregunta del cliente («Dos meses, …¿se puede hoy?») abren la agenda en vez de volver a preguntar (caso Sandra).

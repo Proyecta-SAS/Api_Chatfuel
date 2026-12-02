@@ -8,7 +8,8 @@ import { confirmedCalendarOwner } from './confirmedEvent.js';
 import { DEAL_SUMMARY_FIELD, timelineSummary, bitrixSummaryText, withAppointmentSummary, PROFILE_FEEDBACK_VERSION } from './profileSummary.js';
 import { APPOINTMENT_DURATION_MINUTES } from './policy.js';
 import { evaluateEligibility } from './eligibility.js';
-import { synchronizeRejection } from './rejection.js';
+import { synchronizeRejection, REJECTION_CATEGORIES } from './rejection.js';
+const REJECTION_ROUTES_VERSION = 'v1.2.3';
 import {bitrixHolidays,isHoliday} from './holidays.js';
 
 export const APPOINTMENT_STAGE = 'C370:EXECUTING';
@@ -40,10 +41,17 @@ export function createSchedulingService({ database, bitrix, calendar = bitrix, a
     if (String(row.ID) !== id || String(row.CATEGORY_ID) !== '370') fail('INVALID_BITRIX_DEAL');
     return row;
   }
+  // V1.2.3: la ficha y el descarte también llegan a un lead que el equipo pasó
+  // al embudo RCH COMERCIAL; las citas siguen solo en el embudo de Chatfuel.
+  async function linkedDeal(id) {
+    const row = await bitrix.call('crm.deal.get', { id });
+    if (String(row.ID) !== id || !REJECTION_CATEGORIES.has(String(row.CATEGORY_ID))) fail('INVALID_BITRIX_DEAL');
+    return row;
+  }
   async function registeredClient(phone) {
     const client=await database.findClienteByPhone(phone);
     if(!client)return {client:null};
-    try{await deal(String(client.id_negociacion));return {client};}
+    try{await linkedDeal(String(client.id_negociacion));return {client};}
     catch(error){
       // A deleted CRM deal is no longer a valid association. Keep the local
       // record as history; never attach a new event to a nonexistent deal.
@@ -77,7 +85,7 @@ export function createSchedulingService({ database, bitrix, calendar = bitrix, a
     }
     return { ok: true, persisted: true, clientId: profile.clientCode, rejectionSync, feedbackPersisted:Boolean(registered && body.summary) };
   }
-  async function writeProfileSummary(profile, body, id, readDeal = () => deal(id)) {
+  async function writeProfileSummary(profile, body, id, readDeal = () => linkedDeal(id)) {
     const latest = await store.latestAppointment(profile.clientCode);
     const linkedDeal = latest?.request?.bitrixDealId || latest?.response?.crmSync?.dealId;
     const appointment = !linkedDeal || String(linkedDeal) === id ? latest : null;
@@ -112,9 +120,13 @@ export function createSchedulingService({ database, bitrix, calendar = bitrix, a
     if (!profile) return null;
     const previous = profile.data?.rejectionSync;
     const fingerprint = createHash('sha256').update(JSON.stringify(profile.data?.answers || {})).digest('hex');
-    if (previous?.fingerprint === fingerprint && (previous.status !== 'pending'
+    // V1.2.3: un descarte que antes no se pudo mover por la etapa o el embudo
+    // se reintenta una vez con las etapas nuevas.
+    const retryRoutes = previous && previous.routesVersion !== REJECTION_ROUTES_VERSION
+      && ['DEAL_STAGE_CHANGED','INVALID_REJECTION_DEAL','INVALID_BITRIX_DEAL'].includes(previous.reason);
+    if (!retryRoutes && previous?.fingerprint === fingerprint && (previous.status !== 'pending'
       || previous.reviewRequired || Date.parse(previous.nextAttemptAt) > now())) return previous;
-    const attempts = (previous?.fingerprint === fingerprint ? Number(previous.attempts || 0) : 0) + 1;
+    const attempts = (!retryRoutes && previous?.fingerprint === fingerprint ? Number(previous.attempts || 0) : 0) + 1;
     let result;
     try {
       const registered = (evaluateEligibility(profile.data?.answers).status === 'NO_APLICA'
@@ -125,7 +137,7 @@ export function createSchedulingService({ database, bitrix, calendar = bitrix, a
       result = { status:'pending', reason:/^[A-Z_]{1,64}$/.test(error.code || '') ? error.code : 'REJECTION_SYNC_UNAVAILABLE' };
     }
     if (result.status === 'skipped' && result.reason === 'NOT_DISQUALIFIED' && !previous) return null;
-    result = { ...result, fingerprint, attempts, reviewRequired:result.status==='pending' && attempts>=8,
+    result = { ...result, fingerprint, attempts, routesVersion:REJECTION_ROUTES_VERSION, reviewRequired:result.status==='pending' && attempts>=8,
       nextAttemptAt:result.status==='pending' ? new Date(now()+Math.min(1_800_000,30_000*2**Math.min(attempts-1,6))).toISOString() : null };
     await store.saveRejectionSync(code, result);
     return result;
