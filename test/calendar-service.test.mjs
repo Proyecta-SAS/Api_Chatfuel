@@ -205,10 +205,10 @@ async function scenarios(t, create) {
     await assert.rejects(f.service.book(code,{...body,startAt:'2026-11-03T10:00:00-05:00'},'booking-1'),/IDEMPOTENCY_KEY_CONFLICT/);
   });
   await t.test('sin registro MySQL reserva sin vincular ni mover negociaciones',async()=>{
-    const f=await create();f.registered=null;const code=await f.profile();
+    const f=await create();f.registered=null;f.listed=[];const code=await f.profile();
     const result=await f.service.book(code,request,'no-binding');
     assert.equal(result.data.status,'confirmed');assert.equal(result.data.crmSync,null);
-    assert.equal(f.calls.some(c=>c.method.startsWith('crm.')),false);
+    assert.equal(f.calls.some(c=>c.method.startsWith('crm.')&&c.method!=='crm.deal.list'),false);
     assert.equal(f.calls.find(c=>c.method==='calendar.event.add').params.crm_fields,undefined);
   });
   await t.test('respuesta perdida se recupera por marcador sin crear otra cita',async()=>{
@@ -249,7 +249,7 @@ async function scenarios(t, create) {
     const f=await create();const code=await f.profile();f.category='99';
     await assert.rejects(f.service.book(code,{...request,bitrixDealId:'777',bitrixStageId:'C370:EXECUTING'},'invalid'),/INVALID_BITRIX_DEAL/);
     assert.equal(f.events.length,0);
-    f.database.findClienteByPhone=async()=>{throw new Error('TELEFONO_AMBIGUO');};
+    f.database.findClienteByPhone=async()=>{throw new Error('TELEFONO_AMBIGUO');};f.listed=[];
     await assert.rejects(f.service.book(code,{...request,bitrixDealId:'777',bitrixStageId:'C370:EXECUTING'},'ambiguous'),/TELEFONO_AMBIGUO/);
   });
   await t.test('un fallo de responsable se recupera después de reiniciar sin volver a reservar',async()=>{
@@ -344,9 +344,9 @@ async function scenarios(t, create) {
     assert.equal(f.events.length,0);
   });
   await t.test('sin negociación registrada no escribe resumen ni comentario',async()=>{
-    const f=await create();f.registered=null;
+    const f=await create();f.registered=null;f.listed=[];
     await f.service.upsert({phone:'573000000001',summary:'Perfil local'});
-    assert.equal(f.calls.filter(c=>c.method.startsWith('crm.')).length,0);
+    assert.equal(f.calls.filter(c=>c.method.startsWith('crm.')&&c.method!=='crm.deal.list').length,0);
   });
   await t.test('error de resumen permite reintento y embudo ajeno no se modifica',async()=>{
     const f=await create();const body={phone:'573000000001',summary:'Resumen de prueba'};
@@ -676,7 +676,24 @@ test('V1.2.4: un descarte sin registro o con teléfono ambiguo se vincula por el
 });
 test('V1.2.4: con dos negociaciones posibles para el teléfono no mueve ninguna',async()=>{
   const f=fixture();f.registered=null;f.stage='C8:14';f.category='8';
-  f.listed=[{ID:'777',STAGE_ID:'C8:14',UF_CRM_1584616588730:'573000000001'},{ID:'778',STAGE_ID:'C370:NEW',UF_CRM_1584616588730:'573000000001'}];
+  f.listed=[{ID:'778',STAGE_ID:'C8:14',UF_CRM_1584616588730:'573000000001'},{ID:'777',STAGE_ID:'C370:NEW',UF_CRM_1584616588730:'573000000001'}];
   const {rejectionSync}=await f.service.upsert({phone:'573000000001',answers:{rch_banco:'BBVA'}});
   assert.equal(rejectionSync.status,'pending');assert.equal(f.stage,'C8:14');
+});
+
+test('V1.2.6: una negociación creada directo en CHATFUEL PNNC, sin registro, recibe la cita',async()=>{
+  const f=fixture();f.registered=null;f.stage='C370:UC_BWGFWH';
+  const code=await f.profile();
+  const linked=await f.service.findRegisteredClient('573000000001');
+  assert.equal(linked.id_negociacion,'777');
+  const result=await f.service.book(code,{...request,bitrixDealId:'777',bitrixStageId:'C370:EXECUTING'},'pnnc-direct');
+  assert.equal(result.data.status,'confirmed');assert.equal(f.stage,'C370:EXECUTING');
+});
+test('V1.2.6: con un registro viejo, la negociación abierta de Chatfuel más reciente es la de la cita',async()=>{
+  const f=fixture();f.registered={id_negociacion:'555'};
+  f.listed=[{ID:'700',STAGE_ID:'C370:NEW',UF_CRM_1584616588730:'573000000001'},{ID:'777',STAGE_ID:'C370:UC_BWGFWH',UF_CRM_1584616588730:'573000000001'}];
+  assert.equal((await f.service.findRegisteredClient('573000000001')).id_negociacion,'777');
+  // Sin negociación abierta de Chatfuel se usa el registro del conector.
+  f.registered={id_negociacion:'777'};f.listed=[];
+  assert.equal((await f.service.findRegisteredClient('573000000001')).id_negociacion,'777');
 });

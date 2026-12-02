@@ -13,6 +13,8 @@ const REJECTION_ROUTES_VERSION = 'v1.2.4';
 import {bitrixHolidays,isHoliday} from './holidays.js';
 
 export const APPOINTMENT_STAGE = 'C370:EXECUTING';
+// CAMPAÑAS CHATFUEL, CHATFUEL PNNC y Gestión Setter Chatfuel.
+const CHATFUEL_OPEN_STAGES = ['C370:NEW', 'C370:UC_BWGFWH', 'C370:UC_31XNVN'];
 export const APPOINTMENT_DATE_FIELD = 'UF_CRM_1726241234';
 const dateValue = value => value == null || value === '' || value === false ? null : Date.parse(value);
 const fail = code => { throw Object.assign(new Error(code), { code, retryable: false }); };
@@ -48,8 +50,27 @@ export function createSchedulingService({ database, bitrix, calendar = bitrix, a
     if (String(row.ID) !== id || !REJECTION_CATEGORIES.has(String(row.CATEGORY_ID))) fail('INVALID_BITRIX_DEAL');
     return row;
   }
+  // V1.2.6: la negociación de la campaña actual. Primero la negociación abierta
+  // con ese teléfono en una etapa de Chatfuel (aunque se haya creado directo en
+  // CHATFUEL PNNC, sin el robot de registro); con varias, la más reciente.
+  // Sin ninguna, el registro del conector (también el más reciente).
+  async function currentChatfuelDeal(phone) {
+    const variants = phoneVariants(phone);
+    const local = variants.find(p => /^3\d{9}$/.test(p));
+    if (local) {
+      const rows = await bitrix.call('crm.deal.list', { order: { ID: 'DESC' }, filter: { CATEGORY_ID: '370',
+        STAGE_ID: CHATFUEL_OPEN_STAGES, CLOSED: 'N', [`%${CLIENT_PHONE_FIELD}`]: local },
+        select: ['ID', 'STAGE_ID', CLIENT_PHONE_FIELD] });
+      const found = (Array.isArray(rows) ? rows : []).filter(row => /^[1-9]\d{0,15}$/.test(String(row.ID))
+        && CHATFUEL_OPEN_STAGES.includes(row.STAGE_ID)
+        && variants.includes(String(row[CLIENT_PHONE_FIELD] ?? '').replace(/\D/g, '')))
+        .sort((a, b) => Number(b.ID) - Number(a.ID));
+      if (found.length) return { id_negociacion: String(found[0].ID), linkedBy: 'BITRIX_PHONE' };
+    }
+    return database.findClienteByPhone(phone);
+  }
   async function registeredClient(phone) {
-    const client=await database.findClienteByPhone(phone);
+    const client=await currentChatfuelDeal(phone);
     if(!client)return {client:null};
     try{await linkedDeal(String(client.id_negociacion));return {client};}
     catch(error){
@@ -348,7 +369,7 @@ export function createSchedulingService({ database, bitrix, calendar = bitrix, a
       if (!advisors.some(a => a.id === body.advisorId)) fail('INVALID_ADVISOR');
       let originalStage = null, originalResponsible = null, originalAppointmentDate = null;
       if (requestedDeal) {
-        const registered = await database.findClienteByPhone(profile.phone);
+        const registered = await currentChatfuelDeal(profile.phone);
         if (String(registered?.id_negociacion) !== requestedDeal) fail('INVALID_BITRIX_BINDING');
         const original = await deal(requestedDeal);
         originalStage = original.STAGE_ID;

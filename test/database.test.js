@@ -33,7 +33,7 @@ test('MySQL real: esquema, inserción, actualización y concurrencia sin duplica
     assert.equal(after[0].creado_en.getTime(), before[0].creado_en.getTime());
     assert.equal(await database.findClienteByPhone('3001234567'), null);
     await database.saveCliente({ ...cliente, id_negociacion: '32136', telefono: '301 999 9999' });
-    await assert.rejects(database.findClienteByPhone('573019999999'), { code: 'TELEFONO_AMBIGUO' });
+    assert.equal((await database.findClienteByPhone('573019999999')).id_negociacion, '32136');
     await database.saveCliente({ ...cliente, telefono: null });
     const [missing] = await admin.query(`SELECT telefono FROM \`${name}\`.clientes`);
     assert.equal(missing[0].telefono, null);

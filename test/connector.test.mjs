@@ -197,34 +197,16 @@ test('una aceptación repetida tras el acuse retoma la oferta aceptada una sola 
   assert.equal(f.calls.filter(c=>c.payload.query?.includes('mutation NaturalBookingFlow')).length,0);
 });
 
-test('una cita pasada confirmada permite pedir otra sin borrar ni duplicar la anterior',async()=>{
+test('V1.2.6: una cita que ya pasó no impide abrir la agenda de una nueva solicitud',async()=>{
   const f=fixture();
   await prepareOptions(f);await f.request('step','1');await f.request('step','si');
   assert.equal(f.bookings().length,1);
   f.advance(7*24*60*60_000);
   const renewed=await f.request('start');
-  assert.match(renewed.message,/cita registrada/);
-  assert.match(renewed.message,/2026/);
-  assert.match(renewed.message,/fecha ya pasó/);
-  assert.doesNotMatch(renewed.message,/horarios disponibles/);
-  assert.match((await f.request('step','de acuerdo')).message,/horarios disponibles/);
+  // La agenda consulta horarios de nuevo (los de prueba ya pasaron: no_slots).
+  assert.doesNotMatch(renewed.message,/fecha ya pasó|verificar el estado/);
+  assert.ok(['choose','no_slots'].includes(stateOf(f).step),stateOf(f).step);
   assert.equal(f.bookings().length,1);
-});
-
-test('pedir otro horario tras una cita pasada retoma la agenda sin crear una reserva',async()=>{
-  for(const answer of ['me gustaria ver otro horario','Me gustaría ver otro horario',
-    'sí, me gustaría ver otro horario','quiero ver otros horarios','quisiera revisar horarios disponibles',
-    'podemos consultar otro horario?','muéstrame otros horarios por favor','quiero otra cita',
-    'me interesa una nueva asesoría','dale revisemos otros horarios']){
-    const f=fixture();
-    await prepareOptions(f);await f.request('step','1');await f.request('step','si');
-    f.advance(7*24*60*60_000);
-    assert.match((await f.request('start')).message,/fecha ya pasó/);
-    const response=await f.request('step',answer);
-    assert.match(response.message,/horarios disponibles/,answer);
-    assert.doesNotMatch(response.message,/fecha ya pasó/,answer);
-    assert.equal(f.bookings().length,1);
-  }
 });
 
 test('negar o condicionar otra cita no se interpreta como aceptación',async()=>{

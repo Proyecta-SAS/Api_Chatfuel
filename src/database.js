@@ -33,9 +33,12 @@ export function createDatabase(uri) {
         SELECT id_negociacion, id_contacto FROM clientes
         WHERE telefono REGEXP '^[+0-9() .-]+$'
           AND REGEXP_REPLACE(telefono, '[^0-9]', '') IN (${variants.map(() => '?').join(',')})
-        LIMIT 2
+        ORDER BY id_negociacion DESC
+        LIMIT 1
       `, timeout: 5000 }, variants);
-      if (rows.length > 1) throw new AppError(409, 'TELEFONO_AMBIGUO', 'El teléfono tiene más de una negociación registrada.');
+      // V1.2.6: un cliente que vuelve en otra campaña tiene varias negociaciones
+      // registradas; la más reciente (ID de Bitrix mayor) es la campaña actual.
+      // Antes se marcaba el teléfono como ambiguo y no se vinculaba nada.
       return rows[0] ? { id_negociacion: String(rows[0].id_negociacion), id_contacto: String(rows[0].id_contacto) } : null;
     },
     async saveCliente(cliente) {

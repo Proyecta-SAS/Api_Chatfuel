@@ -1,3 +1,8 @@
+## V1.2.6 — 02/12/2026
+- La cita se vincula a la negociación abierta de Chatfuel con ese teléfono (CAMPAÑAS CHATFUEL, CHATFUEL PNNC o Gestión Setter Chatfuel; la más reciente) aunque no tenga el robot de registro.
+- Un teléfono registrado en varias negociaciones usa la más reciente en lugar de quedar ambiguo.
+- Una cita que ya pasó no impide abrir la agenda.
+
 ## V1.2.5 — 02/12/2026
 - Lee descartes que el bot hizo y el conector no entendía: «No tengo ningún crédito hipotecario», «solo tengo crédito libre inversión», «necesito es un crédito», «crédito hipotecario con Credifamilia» y respuestas con emoji («Sii 🫠»).
 

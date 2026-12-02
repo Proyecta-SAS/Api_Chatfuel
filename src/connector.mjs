@@ -7,7 +7,7 @@ import { PNNC_QUESTION_FIELDS, PNNC_POLICY_VERSION } from './calendar/pnncEligib
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.2.5';
+export const RELEASE_VERSION = '1.2.6';
 const NATURAL_BOOKING_REPLY_WAIT_MS = 10_000;
 // A full contact scan can take several minutes; an accepted invitation must
 // still be found. Intent hashes keep each message from routing twice.
@@ -882,7 +882,11 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
               || explicitBooking(fields['last user freeform input']) || selection(fields['last user freeform input'],5)!==null);
             const resumeEligibleBooking = state?.step === 'eligibility_pending'
               && evaluateEligibility(fields).status === 'APLICA';
-            const active = state && ['name', 'city', 'active', 'period', 'day', 'choose', 'confirm', 'booking', 'confirmed', 'check_pending','past_appointment'].includes(state.step);
+            // V1.2.6: una cita que ya pasó no bloquea pedir una nueva (caso ***4243,
+            // cita del 9/11 que impedía abrir la agenda el 2/12).
+            const pastAppointment = state && ['confirmed','past_appointment'].includes(state.step)
+              && Date.parse(state.slot?.endAt) <= now();
+            const active = state && !pastAppointment && ['name', 'city', 'active', 'period', 'day', 'choose', 'confirm', 'booking', 'confirmed', 'check_pending','past_appointment'].includes(state.step);
             if ((!resumesCancellation && !resumeEligibleBooking && !yes(fields.solicitud_agendamiento) && !explicitBooking(fields['last user freeform input']) && !confirmBooking(fields['last user freeform input']) && !availabilityAnswer(fields['last user freeform input'])
               && !mayAnswerInvitation(fields['last user freeform input']))
               || active || yes(fields.bitrix_reserva_pendiente) || !env.CHATFUEL_BOOKING_FLOW_ID) continue;
@@ -1081,6 +1085,10 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
         && Number.isFinite(previousStart) && Number.isFinite(previousEnd)
         && previousStart<previousEnd && previousEnd<=now()
         && !yes(fields.bitrix_reserva_pendiente)){
+        bookingMayExist=false;
+        // V1.2.6: el conector solo inicia la agenda con una solicitud nueva y
+        // verificada; una cita que ya pasó no la detiene.
+        if(operation==='start')return profileOrOptions(contactId,phone,fields);
         // Explain the previous appointment before offering a new one. Do not
         // interpret an answer to the old invitation as accepting a second visit.
         bookingMayExist=false;
@@ -1152,7 +1160,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
         if (expired.step !== 'day' && context.date >= dateAt(now()) && context.date <= addDays(dateAt(now()),21)) return offerTimes(contactId,context,context.date);
         return offerDays(contactId,clientCode,window);
       }
-      if(operation==='start' && state?.step==='past_appointment')return reply(contactId,state,recordedAppointmentMessage(state));
+      if(operation==='start' && state?.step==='past_appointment')return profileOrOptions(contactId,phone,fields);
       if (operation === 'start' && state?.step !== 'booking' && !(expired?.step === 'period' && periodFrom(answer))) return profileOrOptions(contactId, phone, fields);
       if (!state) return profileOrOptions(contactId,phone,fields);
       if (/(?:hablar|comunicar|pasame|pasarme|contactar).*(?:asesor|persona|humano)|(?:asesor|persona|humano)\s+ahora|^(?:quiero|necesito)\s+(?:un\s+)?asesor/.test(normalize(answer))
