@@ -1,3 +1,7 @@
+## V1.2.4 — 02/12/2026
+- Un descarte sin registro en el conector o con el teléfono en varias negociaciones se vincula a la única negociación abierta con ese teléfono en una etapa que se puede descartar. Si hay dos o más, no mueve ninguna.
+- Los descartes que quedaron sin vincular se reintentan una vez.
+
 ## V1.2.3 — 02/12/2026
 - Descarte también desde CHATFUEL PNNC y Gestión Setter Chatfuel (a NO APLICA CHATFUEL) y desde PROSPECTO REDES SOCIALES RCH del embudo RCH COMERCIAL (a su NO APLICA), con la ficha en el comentario. EN PROCESO, citas y DalIA no se tocan.
 - Una corrección del cliente devuelve el lead a la etapa de donde salió.

@@ -8,8 +8,8 @@ import { confirmedCalendarOwner } from './confirmedEvent.js';
 import { DEAL_SUMMARY_FIELD, timelineSummary, bitrixSummaryText, withAppointmentSummary, PROFILE_FEEDBACK_VERSION } from './profileSummary.js';
 import { APPOINTMENT_DURATION_MINUTES } from './policy.js';
 import { evaluateEligibility } from './eligibility.js';
-import { synchronizeRejection, REJECTION_CATEGORIES } from './rejection.js';
-const REJECTION_ROUTES_VERSION = 'v1.2.3';
+import { synchronizeRejection, REJECTION_CATEGORIES, REJECTION_ROUTES } from './rejection.js';
+const REJECTION_ROUTES_VERSION = 'v1.2.4';
 import {bitrixHolidays,isHoliday} from './holidays.js';
 
 export const APPOINTMENT_STAGE = 'C370:EXECUTING';
@@ -115,6 +115,21 @@ export function createSchedulingService({ database, bitrix, calendar = bitrix, a
       }
     });
   }
+  // V1.2.4: un lead sin registro (creado directo en PROSPECTO o con el teléfono
+  // en varias negociaciones) se vincula solo si Bitrix tiene exactamente una
+  // negociación abierta con ese teléfono en una etapa que se puede descartar.
+  async function rejectionClient(phone) {
+    try { const client = await database.findClienteByPhone(phone); if (client) return client; }
+    catch (error) { if (error.code !== 'TELEFONO_AMBIGUO') throw error; }
+    const variants = phoneVariants(phone);
+    const local = variants.find(p => /^3\d{9}$/.test(p)) || String(phone).replace(/\D/g, '').slice(-10);
+    if (!/^3\d{9}$/.test(local)) return null;
+    const rows = await bitrix.call('crm.deal.list', { filter: { STAGE_ID: Object.keys(REJECTION_ROUTES), CLOSED: 'N',
+      [`%${CLIENT_PHONE_FIELD}`]: local }, select: ['ID', 'STAGE_ID', 'CATEGORY_ID', CLIENT_PHONE_FIELD] });
+    const found = (Array.isArray(rows) ? rows : []).filter(row => /^[1-9]\d{0,15}$/.test(String(row.ID))
+      && REJECTION_ROUTES[row.STAGE_ID] && variants.includes(String(row[CLIENT_PHONE_FIELD] ?? '').replace(/\D/g, '')));
+    return found.length === 1 ? { id_negociacion: String(found[0].ID), linkedBy: 'BITRIX_PHONE' } : null;
+  }
   async function syncRejectedProfile(code) {
     const profile = await store.getProfile(code);
     if (!profile) return null;
@@ -123,7 +138,7 @@ export function createSchedulingService({ database, bitrix, calendar = bitrix, a
     // V1.2.3: un descarte que antes no se pudo mover por la etapa o el embudo
     // se reintenta una vez con las etapas nuevas.
     const retryRoutes = previous && previous.routesVersion !== REJECTION_ROUTES_VERSION
-      && ['DEAL_STAGE_CHANGED','INVALID_REJECTION_DEAL','INVALID_BITRIX_DEAL'].includes(previous.reason);
+      && ['DEAL_STAGE_CHANGED','INVALID_REJECTION_DEAL','INVALID_BITRIX_DEAL','DEAL_NOT_LINKED','TELEFONO_AMBIGUO'].includes(previous.reason);
     if (!retryRoutes && previous?.fingerprint === fingerprint && (previous.status !== 'pending'
       || previous.reviewRequired || Date.parse(previous.nextAttemptAt) > now())) return previous;
     const attempts = (!retryRoutes && previous?.fingerprint === fingerprint ? Number(previous.attempts || 0) : 0) + 1;
@@ -131,7 +146,7 @@ export function createSchedulingService({ database, bitrix, calendar = bitrix, a
     try {
       const registered = (evaluateEligibility(profile.data?.answers).status === 'NO_APLICA'
         || profile.data?.rejectionSync?.changedByAutomation === true)
-        ? await database.findClienteByPhone(profile.phone) : null;
+        ? await rejectionClient(profile.phone) : null;
       result = await synchronizeRejection({ profile, registered, store, bitrix });
     } catch (error) {
       result = { status:'pending', reason:/^[A-Z_]{1,64}$/.test(error.code || '') ? error.code : 'REJECTION_SYNC_UNAVAILABLE' };

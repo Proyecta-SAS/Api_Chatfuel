@@ -68,7 +68,7 @@ function fixture(store = memoryStore(), pool = advisors) {
   let missingDeal=false,dealReadError=false;
   let failCreate=false, failStage=false, stage='C370:NEW', category='370', omitCalendar=false;
   let responsible='99', ignoreResponsible=false, blockedOwner=null, eventOverride={}, time=NOW;
-  let registered = {id_negociacion:'777'}, dealPhone='573000000001';
+  let registered = {id_negociacion:'777'}, dealPhone='573000000001', listed=null;
   let summary = '', ignoreSummary = false, failComment = false;
   let appointmentDate = '', ignoreAppointmentDate = false;
   const calls=[], events=[];
@@ -87,6 +87,7 @@ function fixture(store = memoryStore(), pool = advisors) {
       if(failCreate) throw new Error('Lost response');
       return id;
     }
+    if(method==='crm.deal.list') return listed ?? [{ID:'777',CATEGORY_ID:category,STAGE_ID:stage,UF_CRM_1584616588730:dealPhone}];
     if(method==='crm.deal.get') {
       if(missingDeal)throw Object.assign(new Error('NEGOCIACION_NO_ENCONTRADA'),{code:'NEGOCIACION_NO_ENCONTRADA'});
       if(dealReadError)throw Object.assign(new Error('BITRIX_ERROR'),{code:'BITRIX_ERROR'});
@@ -111,7 +112,7 @@ function fixture(store = memoryStore(), pool = advisors) {
   get appointmentDate(){return appointmentDate;},set appointmentDate(v){appointmentDate=v;},set ignoreAppointmentDate(v){ignoreAppointmentDate=v;},
   set ignoreResponsible(v){ignoreResponsible=v;},set blockedOwner(v){blockedOwner=v;},set eventOverride(v){eventOverride=v;},
   get stage(){return stage;},set stage(v){stage=v;},set category(v){category=v;},set failCreate(v){failCreate=v;},
-  set failStage(v){failStage=v;},set registered(v){registered=v;},set dealPhone(v){dealPhone=v;},set omitCalendar(v){omitCalendar=v;}};
+  set failStage(v){failStage=v;},set registered(v){registered=v;},set listed(v){listed=v;},set dealPhone(v){dealPhone=v;},set omitCalendar(v){omitCalendar=v;}};
 }
 async function scenarios(t, create) {
   await t.test('un bloqueo añadido después de consultar horarios impide confirmar la reserva',async()=>{
@@ -663,4 +664,19 @@ test('clasifica un traslado comercial solo con negociación y teléfono verifica
  f.dealPhone='573009998877';
  await assert.rejects(f.service.isTransferredClient('573000000001'),/FEEDBACK_PHONE_CHANGED/);
  f.registered=null;assert.equal(await f.service.isTransferredClient('573000000001'),false);
+});
+
+test('V1.2.4: un descarte sin registro o con teléfono ambiguo se vincula por el teléfono en Bitrix',async()=>{
+  for(const [registered,stage,category,target] of [[null,'C8:14','8','C8:23'],['ambiguo','C370:UC_31XNVN','370','C370:UC_ELJQDE']]){
+    const f=fixture();f.stage=stage;f.category=category;
+    f.registered=null;if(registered==='ambiguo')f.database.findClienteByPhone=async()=>{throw Object.assign(new Error('TELEFONO_AMBIGUO'),{code:'TELEFONO_AMBIGUO'});};
+    const {rejectionSync}=await f.service.upsert({phone:'573000000001',answers:{rch_banco:'BBVA'}}).catch(e=>({rejectionSync:null,e}));
+    assert.equal(f.stage,target,stage);
+  }
+});
+test('V1.2.4: con dos negociaciones posibles para el teléfono no mueve ninguna',async()=>{
+  const f=fixture();f.registered=null;f.stage='C8:14';f.category='8';
+  f.listed=[{ID:'777',STAGE_ID:'C8:14',UF_CRM_1584616588730:'573000000001'},{ID:'778',STAGE_ID:'C370:NEW',UF_CRM_1584616588730:'573000000001'}];
+  const {rejectionSync}=await f.service.upsert({phone:'573000000001',answers:{rch_banco:'BBVA'}});
+  assert.equal(rejectionSync.status,'pending');assert.equal(f.stage,'C8:14');
 });
