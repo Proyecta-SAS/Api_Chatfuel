@@ -1,3 +1,11 @@
+## V1.2.11 — 03/12/2026
+- Agenda: si el cliente ya calificó y la IA anunció la agenda («Te comparto la agenda»), los horarios se abren aunque el cliente escriba después «Ok», «Hola» o una pregunta (una sola vez por anuncio, máximo 30 minutos; no si rechaza o si el flujo ya mostró horarios).
+- RCH: «No sé» a los reportes negativos ya no bloquea los horarios; queda en DATOS POR CONFIRMAR para el asesor. Un «sí» confirmado sigue descartando.
+- Reserva: si Bitrix tarda más de lo que Chatfuel espera, la confirmación se reenvía sola por el flujo, sin que el cliente escriba «continuar».
+- Chat: se acepta un plazo aproximado con números claros («creo que a 20 llevo 3 años») y la hora con espacio («3 30 pm»).
+- Insolvencia: mientras el bot espera «¿Ese valor incluye todas tus deudas…?», un monto bajo queda PENDIENTE y no pasa a NO APLICA.
+- Bitrix: un resumen que solo cambia el motivo de atención o el nombre de WhatsApp actualiza el campo sin otro comentario; un nombre sin letras (solo emoji) ya no deja «contacto de WhatsApp: .».
+
 ## V1.2.10 — 02/12/2026
 - Insolvencia: al día con todo pasa a NO APLICA; atraso de menos de 3 meses queda en seguimiento sin descartar (Entrenamiento Setter PNNC).
 

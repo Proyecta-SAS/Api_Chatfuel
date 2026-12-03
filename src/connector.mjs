@@ -7,7 +7,7 @@ import { PNNC_QUESTION_FIELDS, PNNC_POLICY_VERSION } from './calendar/pnncEligib
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.2.10';
+export const RELEASE_VERSION = '1.2.11';
 const NATURAL_BOOKING_REPLY_WAIT_MS = 10_000;
 // A full contact scan can take several minutes; an accepted invitation must
 // still be found. Intent hashes keep each message from routing twice.
@@ -17,6 +17,27 @@ const NATURAL_BOOKING_MAX_AGE_MS = 30 * 60_000;
 // V1.2.7: «¿Te comparto la agenda?» es una pregunta; solo un sí la acepta.
 const AI_BOOKING_HANDOFF = /\brevisemos los horarios para tu cita\b|\bte comparto (?:la|mi) agenda\b(?![^.!\n]*\?)/;
 export const AI_BOOKING_HANDOFF_FOR_TEST = AI_BOOKING_HANDOFF;
+// V1.2.11: textos del flujo de agenda; si ya salieron después del anuncio, el
+// flujo respondió a ese anuncio y no se vuelve a abrir por él.
+const BOOKING_FLOW_TEXT = /\b(?:estos son los horarios|horarios disponibles|horarios del|no logre identificar el horario|elegiste el|quedo agendada|tu (?:cita|asesoria) ya esta confirmada|estoy verificando (?:tu|la) reserva|no pude (?:consultar|verificar) (?:la|el estado de la) agenda)\b/;
+const NOT_INTERESTED = /\b(?:no me interesa|ya no (?:me interesa|quiero)|no estoy interesad[oa]|no quiero (?:la cita|agendar|nada)|no gracias)\b/;
+// V1.2.11 (casos Carlos ***0638, Veronica ***6022, Jose Campiño ***2719): la
+// IA anunció la agenda y el cliente escribió otra cosa («Ok», una pregunta,
+// «Hola») antes de que el observador abriera los horarios. El anuncio reciente
+// y sin respuesta del flujo sigue valiendo; los mensajes van del más nuevo al
+// más viejo, como los entrega Chatfuel.
+export function pendingAiHandoff(messages, incomingIndex, nowMs) {
+  const index = messages.findIndex(m => m?.__typename === 'WhatsAppOutTextMessage' && AI_BOOKING_HANDOFF.test(normalize(m.text)));
+  if (index < 0 || index <= incomingIndex) return null;
+  const handoff = messages[index];
+  const sent = Date.parse(handoff.sentTime);
+  if (Number.isFinite(sent) && (sent > nowMs || nowMs - sent > NATURAL_BOOKING_MAX_AGE_MS)) return null;
+  const after = messages.slice(0, index);
+  if (after.some(m => m?.__typename === 'WhatsAppOutTextMessage' && BOOKING_FLOW_TEXT.test(normalize(m.text)))) return null;
+  const latest = messages[incomingIndex];
+  if (latest?.__typename !== 'WhatsAppInTextMessage' || declineBooking(latest.text) || NOT_INTERESTED.test(normalize(latest.text))) return null;
+  return handoff;
+}
 // Cheap pre-filter before reading a conversation: answers that may accept an
 // invitation, including a yes with a day («si para el miercoles»).
 const mayAnswerInvitation = value => /\b(?:si|dale|claro|listo|ok|okey|bueno|perfecto|de acuerdo|me parece|muy bien|excelente|tiempo|ahora|agend\w*|cita|horarios?|lunes|martes|miercoles|jueves|viernes|manana|tarde)\b/
@@ -31,14 +52,15 @@ const ATTR = [...RCH_QUESTION_FIELDS, 'rch_estado_elegibilidad','rch_motivo_eleg
   'linea_interes', 'urgencia_caso', 'horario_contacto_preferido',
   'senal_reducir_plazo', 'senal_reducir_intereses', 'senal_deuda_aumenta',
   'senal_conoce_ley_vivienda', 'senal_consulta_honorarios', 'senal_info_adicional',
-  'rch_banco', 'rch_frech', 'rch_saldo_millones', 'rch_saldo_evidencia',
+  'rch_banco', 'rch_frech', 'rch_saldo_millones', 'rch_saldo_evidencia', 'pnnc_confirmacion_monto',
   'rch_anos_pagando', 'rch_cuotas_atrasadas',
   'bitrix_agenda_estado', 'bitrix_agenda_respuesta', 'crm_30x_codigo', 'bitrix_reserva_pendiente',
   'crm_30x_handoff_hash', 'crm_30x_profile_comment_hash', 'last user freeform input',
   'solicitud_agendamiento', 'texto_solicitud_agendamiento', 'crm_30x_booking_intent_hash',
   'crm_30x_incoming_recovery_hash','bitrix_responsable_id','bitrix_responsable_sync','seguimiento_detener'];
 const PROFILE = ATTR.filter(name => !name.startsWith('bitrix_') && !name.startsWith('crm_')
-  && !['solicitud_agendamiento', 'texto_solicitud_agendamiento'].includes(name));
+  // pnnc_confirmacion_monto (V1.2.11) es control interno: no cambia la huella del perfil.
+  && !['solicitud_agendamiento', 'texto_solicitud_agendamiento', 'pnnc_confirmacion_monto'].includes(name));
 const attributeMap = attributes => Object.fromEntries((attributes ?? []).map(({ attr, value }) =>
   [attr.name, value?.stringValue ?? value?.booleanValue ?? value?.doubleValue ?? '']));
 const normalize = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
@@ -54,6 +76,9 @@ const profileText = value => {
   return !text || /^(?:pendiente|unknown|desconocid[oa]|no (?:sabe|recuerda|informad[oa])|sin (?:dato|informaci[oó]n)|declin[oó]|prefiere no responder|null|undefined|n\/a)$/i.test(text) ? null : text;
 };
 const declared = (fields, ...names) => names.map(name => profileText(fields[name])).find(value => value !== null) ?? null;
+// V1.2.11 (caso Wilmer, nombre «🚍»): un nombre de WhatsApp sin letras queda
+// vacío en Bitrix («contacto de WhatsApp: .»); se omite.
+const whatsappName = value => { const text = profileText(value); return text && /\p{L}/u.test(text) ? text : null; };
 // Atributos calculados del filtro según la línea; RCH conserva sus nombres.
 const eligibilityAttributes = (fields, result) => isPnnc(fields)
   ? { pnnc_estado_elegibilidad: result.status, pnnc_motivo_elegibilidad: result.reason }
@@ -71,7 +96,7 @@ export function profileComment(fields, { handoff = false, displayName = '', book
   const city = declared(fields, 'ciudad_municipio');
   if (name) details.push(`Chatfuel conversó con ${name}${city ? `, de ${city},` : ''} a través de WhatsApp.`);
   else {
-    details.push(`Perfilamiento RCH recibido por Chatfuel${profileText(displayName) ? `; contacto de WhatsApp: ${profileText(displayName)}` : ''}.`);
+    details.push(`Perfilamiento RCH recibido por Chatfuel${whatsappName(displayName) ? `; contacto de WhatsApp: ${whatsappName(displayName)}` : ''}.`);
     pending.push('nombre completo confirmado');
     if (city) details.push(`El cliente se encuentra en ${city}.`);
   }
@@ -118,6 +143,8 @@ export function profileComment(fields, { handoff = false, displayName = '', book
     const value=declared(fields,field);if(value)details.push(`${label}: ${value}.`);
   }
   if(eligibility.remainingMonths!==null)details.push(`Tiempo restante calculado: ${eligibility.remainingMonths} meses.`);
+  // V1.2.11: «No sé» a los reportes no detiene la agenda; lo valida el asesor.
+  if(eligibility.reportsUnsure)pending.push('reportes negativos en centrales (el cliente no está seguro; validarlo en la asesoría)');
   const eligibilityLabels={rch_banco:'banco actual',rch_reportes_negativos:'reportes negativos en centrales',
     rch_puede_aumentar_cuota:'posibilidad de aumentar la cuota',rch_plazo_inicial:'plazo original',
     rch_tiempo_pagando:'tiempo pagando con unidad',obligacion_vivienda_activa:'obligación de vivienda activa'};
@@ -187,7 +214,7 @@ function pnncProfileComment(fields, { handoff = false, displayName = '', booking
   const details = [], pending = [];
   const name = declared(fields, 'nombre_completo'), city = declared(fields, 'ciudad_municipio');
   details.push(name ? `Chatfuel conversó con ${name}${city ? `, de ${city},` : ''} a través de WhatsApp sobre insolvencia de persona natural no comerciante.`
-    : `Perfilamiento de insolvencia (PNNC) recibido por Chatfuel${profileText(displayName) ? `; contacto de WhatsApp: ${profileText(displayName)}` : ''}.`);
+    : `Perfilamiento de insolvencia (PNNC) recibido por Chatfuel${whatsappName(displayName) ? `; contacto de WhatsApp: ${whatsappName(displayName)}` : ''}.`);
   if (!name) pending.push('nombre completo confirmado');
   if (!name && city) details.push(`El cliente se encuentra en ${city}.`);
   if (!city) pending.push('ciudad o municipio');
@@ -436,6 +463,8 @@ function naturalSlotSelection(value, slots, now) {
   const text = normalize(value).replace(/\b([01]?\d|2[0-3]),([0-5]\d)\b/g, '$1:$2')
     .replace(/\bp\s*[.,]\s*m\b[.,]?/g, 'pm')
     .replace(/\ba\s*[.,]\s*m\b[.,]?/g, 'am')
+    // V1.2.11 (caso Wilmer): «Hoy 3 30 pm», con espacio entre hora y minutos.
+    .replace(/\b([01]?\d|2[0-3])\s+([0-5]\d)\s*(am|pm)\b/g, '$1:$2 $3')
     // «9.0am» o «9:0 am»: un solo cero de minutos significa la hora en punto.
     .replace(/\b([01]?\d|2[0-3])[:.]0(?!\d)/g, '$1:00');
   // «jueves 5 a las 2 pm»: la hora es el número con a. m./p. m., minutos o
@@ -546,6 +575,22 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
       throw error;
     }
     return body.data;
+  }
+  // V1.2.11: Chatfuel deja de esperar la respuesta del conector a los ~10 s.
+  const replyLimitMs = Number.isFinite(Number(env.CHATFUEL_REPLY_LIMIT_MS)) && env.CHATFUEL_REPLY_LIMIT_MS !== ''
+    && env.CHATFUEL_REPLY_LIMIT_MS !== undefined ? Number(env.CHATFUEL_REPLY_LIMIT_MS) : 9_000;
+  async function announceLateConfirmation(contactId) {
+    if (!env.CHATFUEL_BOOKING_FLOW_ID) return;
+    try {
+      // El flujo vuelve a empezar y, con la cita confirmada, responde
+      // «Tu cita ya está confirmada…». No crea otra reserva.
+      const routed = await graphql('mutation NaturalBookingFlow($botID:BotID!,$id:ConversationID!,$flowID:FlowID!){conversationFinishSendToFlow(botID:$botID,conversationID:$id,flowID:$flowID){id status}}',
+        { botID, id: contactId, flowID: env.CHATFUEL_BOOKING_FLOW_ID });
+      if (routed.conversationFinishSendToFlow?.id !== contactId) throw new Error('BOOKING_ROUTE_FAILED');
+      handoffStatus.lateConfirmationsSent = (handoffStatus.lateConfirmationsSent || 0) + 1;
+    } catch {
+      handoffStatus.lateConfirmationErrors = (handoffStatus.lateConfirmationErrors || 0) + 1;
+    }
   }
   async function setAttributes(contactId, fields) {
     const entries = Object.entries(fields).filter(([, value]) => value !== undefined && value !== null);
@@ -892,7 +937,10 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
             const pastAppointment = state && ['confirmed','past_appointment'].includes(state.step)
               && Date.parse(state.slot?.endAt) <= now();
             const active = state && !pastAppointment && ['name', 'city', 'active', 'period', 'day', 'choose', 'confirm', 'booking', 'confirmed', 'check_pending','past_appointment'].includes(state.step);
-            if ((!resumesCancellation && !resumeEligibleBooking && !yes(fields.solicitud_agendamiento) && !explicitBooking(fields['last user freeform input']) && !confirmBooking(fields['last user freeform input']) && !availabilityAnswer(fields['last user freeform input'])
+            // V1.2.11: con los filtros cumplidos, cualquier mensaje nuevo se revisa
+            // por si la IA ya anunció la agenda («Ok», una pregunta o «Hola»).
+            const qualified = evaluateEligibility(fields).status === 'APLICA';
+            if ((!resumesCancellation && !resumeEligibleBooking && !qualified && !yes(fields.solicitud_agendamiento) && !explicitBooking(fields['last user freeform input']) && !confirmBooking(fields['last user freeform input']) && !availabilityAnswer(fields['last user freeform input'])
               && !mayAnswerInvitation(fields['last user freeform input']))
               || active || yes(fields.bitrix_reserva_pendiente) || !env.CHATFUEL_BOOKING_FLOW_ID) continue;
             // An unchanged contact already checked without a route needs no new read.
@@ -918,8 +966,11 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
                 && message.__typename !== 'WhatsAppOutTemplateMessage'));
             // The assistant answered this message with the approved scheduling
             // handoff; the booking flow still verifies eligibility before offering times.
-            const aiAnnouncedBooking = messages.slice(0, incomingIndex).some(message =>
+            const announcedHandoff = messages.slice(0, incomingIndex).find(message =>
               message.__typename === 'WhatsAppOutTextMessage' && AI_BOOKING_HANDOFF.test(normalize(message.text)));
+            const aiAnnouncedBooking = Boolean(announcedHandoff);
+            // V1.2.11: el anuncio quedó antes del último mensaje del cliente.
+            const earlierHandoff = aiAnnouncedBooking ? null : pendingAiHandoff(messages, incomingIndex, now());
             const acceptedOffer = confirmBooking(incoming.text)
               && preceding?.__typename === 'WhatsAppOutTextMessage' && offersBooking(preceding.text);
             const requestedAvailability=availabilityAnswer(incoming.text)
@@ -936,7 +987,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
             // AI-extracted attribute incorrectly classifies another answer as consent.
             const cancelledRequest = cancelled && (confirmBooking(incoming.text)
               || explicitBooking(incoming.text) || selection(incoming.text,5)!==null);
-            if (!cancelledRequest && !resumeEligibleBooking && !repeatedAcceptance && !aiAnnouncedBooking && !explicitBooking(incoming.text) && !acceptedOffer && !requestedAvailability && !(capturedIntent && !confirmBooking(incoming.text))) { if(botReplied)remember(checkedBookingCandidates,node.id,listKey); continue; }
+            if (!cancelledRequest && !resumeEligibleBooking && !repeatedAcceptance && !aiAnnouncedBooking && !earlierHandoff && !explicitBooking(incoming.text) && !acceptedOffer && !requestedAvailability && !(capturedIntent && !confirmBooking(incoming.text))) { if(botReplied)remember(checkedBookingCandidates,node.id,listKey); continue; }
             // Let Fuely finish its current answer, but do not strand an accepted
             // invitation if it never responds. Only verified recent intent can
             // schedule this retry; old messages and financial answers stay out.
@@ -945,7 +996,11 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
               handoffStatus.bookingRetryAfterMs=Math.min(handoffStatus.bookingRetryAfterMs??wait,wait);
               continue;
             }
-            const intentHash = createHash('sha256').update(`${node.id}|${incoming.id}`).digest('hex');
+            // V1.2.11: un anuncio de la IA abre la agenda una sola vez, aunque el
+            // cliente escriba varios mensajes después de él.
+            const handoffMessage = announcedHandoff || earlierHandoff;
+            const intentId = handoffMessage?.id && !cancelledRequest && !resumeEligibleBooking ? `handoff:${handoffMessage.id}` : incoming.id;
+            const intentHash = createHash('sha256').update(`${node.id}|${intentId}`).digest('hex');
             if (fields.crm_30x_booking_intent_hash === intentHash
               || routedBookingIntents.get(node.id) === intentHash) continue;
             // Crear el lead antes de abrir la agenda: la primera consulta de
@@ -1075,6 +1130,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
     if (typeof contactId !== 'string' || !/^wa_\d+_\d+_\d{8,15}$/.test(contactId)
       || !['start', 'step'].includes(operation)) return json({ error: 'INVALID_CONTACT_OR_OPERATION' }, 422);
     let bookingMayExist = true;
+    const requestStartedAt = Date.now();
     const run = async () => {
       const { phone, fields } = await contact(contactId);
       const answer = String(fields.bitrix_agenda_respuesta ?? '').trim();
@@ -1383,7 +1439,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
             || Date.parse(booking.endAt) - Date.parse(booking.startAt) !== durationMinutes * 60_000) throw new Error('INVALID_BOOKING_CONFIRMATION');
           const crmSyncPending = Boolean(bookingDealId && !(booking.crmSync?.status === 'completed'
             && String(booking.crmSync.dealId) === bookingDealId && booking.crmSync.stageId === 'C370:EXECUTING'));
-          return reply(contactId, { step: 'confirmed', clientCode: state.clientCode, bookingDealId, crmSyncPending,
+          const confirmedReply = await reply(contactId, { step: 'confirmed', clientCode: state.clientCode, bookingDealId, crmSyncPending,
             responsibleId:booking.crmSync?.responsibleId || '',
             slot: state.slot, bitrixEventId: String(booking.bitrixEventId), appointmentId: booking.appointmentId },
           confirmationMessage(state.slot, durationMinutes, fields.nombre_completo, isPnnc(fields)),
@@ -1393,6 +1449,11 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
             bitrix_negociacion_sync: booking.crmSync?.reviewRequired ? 'revision_requerida' : crmSyncPending ? 'pendiente' : bookingDealId ? 'completado' : 'no_aplica',
             ...(bookingDealId ? {bitrix_responsable_id:booking.crmSync?.responsibleId || '',
               bitrix_responsable_sync:booking.crmSync?.reviewRequired ? 'revision_requerida' : crmSyncPending ? 'pendiente' : 'completado'} : {}) } });
+          // V1.2.11 (caso Jefferson ***5960): si Bitrix tardó más de lo que Chatfuel
+          // espera, el cliente vio «Estoy verificando…». La confirmación se le
+          // muestra sola, reabriendo el flujo, sin esperar a que escriba «continuar».
+          if (Date.now() - requestStartedAt >= replyLimitMs) await announceLateConfirmation(contactId);
+          return confirmedReply;
         } catch (error) {
           if(error.code==='RCH_NOT_ELIGIBLE'||error.code==='RCH_PROFILE_INCOMPLETE') {
             await setAttributes(contactId,{bitrix_reserva_pendiente:'no'});bookingMayExist=false;

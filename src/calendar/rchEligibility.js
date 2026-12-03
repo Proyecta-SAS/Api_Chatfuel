@@ -39,7 +39,12 @@ export function evaluateRchEligibility(fields = {}, { requireActive = false } = 
   const originalMonths = durationMonths(fields.rch_plazo_inicial,{bareYears:true});
   const paidMonths = durationMonths(fields.rch_tiempo_pagando);
   const remainingMonths = originalMonths !== null && paidMonths !== null && paidMonths <= originalMonths ? originalMonths-paidMonths : null;
-  const result = (status,reason,missing=[]) => ({status,reason,missing,originalMonths,paidMonths,remainingMonths,policyVersion:RCH_POLICY_VERSION});
+  // V1.2.11 (caso Cathe ***5349): el cliente respondió que no sabe si tiene
+  // reportes. La IA ya le dijo que lo deja pendiente y que cumple los filtros;
+  // volver a preguntarlo antes de los horarios lo dejaba sin agenda. Lo valida
+  // el asesor; un «sí» confirmado sigue descartando.
+  const reportsUnsure = reports === null && /^(?:desconocido|no se|no sabe|no recuerdo|no estoy segur[oa]|no se si)$/.test(normalize(fields.rch_reportes_negativos));
+  const result = (status,reason,missing=[]) => ({status,reason,missing,originalMonths,paidMonths,remainingMonths,reportsUnsure,policyVersion:RCH_POLICY_VERSION});
   // A second non-housing product does not disqualify a declared housing loan.
   const nonHousing = /^(?:(?:credito|prestamo)\s+(?:de\s+)?)?(?:libre\s+inversion|libranza|consumo|tarjeta(?:\s+de\s+credito)?|no\s+hipotecario)[.!]*$/;
   if (nonHousing.test(product) || product==='solicitud de credito nuevo' || binary(fields.obligacion_vivienda_activa) === false) return result('NO_APLICA','PRODUCT_NOT_ELIGIBLE');
@@ -54,7 +59,7 @@ export function evaluateRchEligibility(fields = {}, { requireActive = false } = 
   if (!bank || ambiguousBank) missing.push('rch_banco');
   // Orden del flujo 30/11: banco, reportes, plazo y tiempo pagando (juntos) y,
   // con los tiempos ya validados, la posibilidad de aumentar la cuota.
-  if (reports === null) missing.push('rch_reportes_negativos');
+  if (reports === null && !reportsUnsure) missing.push('rch_reportes_negativos');
   if (originalMonths === null) missing.push('rch_plazo_inicial');
   if (paidMonths === null) missing.push('rch_tiempo_pagando');
   if (capacity === null) missing.push('rch_puede_aumentar_cuota');

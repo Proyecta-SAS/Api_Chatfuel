@@ -46,7 +46,11 @@ export function evaluatePnncEligibility(fields = {}) {
   const creditors = countOf(fields.pnnc_acreedores);
   const result = (status, reason, missing = []) => ({ status, reason, missing, amount, overdueCount, overdueAmount,
     creditors, policyVersion: PNNC_POLICY_VERSION });
-  if (amount !== null && amount < PNNC_MINIMUM_MILLIONS) return result('NO_APLICA', 'PNNC_AMOUNT_BELOW_MINIMUM');
+  // V1.2.11 (caso Liz ***9695): el bot preguntó «¿Ese valor incluye todas tus
+  // deudas…?» y el cliente aún no responde; el monto bajo no descarta todavía.
+  if (amount !== null && amount < PNNC_MINIMUM_MILLIONS) return normalize(fields.pnnc_confirmacion_monto) === 'pendiente'
+    ? result('PENDIENTE', 'PNNC_AMOUNT_TO_CONFIRM', ['pnnc_monto_entidades'])
+    : result('NO_APLICA', 'PNNC_AMOUNT_BELOW_MINIMUM');
   // V1.2.10 (Entrenamiento Setter PNNC): al día con todo no califica; con
   // atraso de menos de 90 días «se nutre y se recontacta», sin descartar.
   if (overdueCount === 0) return /\bal dia\b|\bno debo\b/.test(normalize(fields.pnnc_deudas_mora))
@@ -71,6 +75,7 @@ export function pnncEligibilityMessage(result) {
   if (result.status === 'NO_APLICA') return declines[result.reason];
   if (result.status === 'SEGUIMIENTO') return 'Gracias por contarme 💛. Por ahora tu caso aún no cumple el tiempo de mora que pide la ley, pero puede cumplirlo pronto. ¿Te parece si te escribo en unas semanas para revisarlo?';
   if (result.status === 'POR_EVALUAR') return 'Gracias por la información 😊. Tu caso tiene algunos detalles que prefiero que revise una persona de nuestro equipo; te escribirá por este mismo chat.';
+  if (result.reason === 'PNNC_AMOUNT_TO_CONFIRM') return '¿Ese valor incluye todas tus deudas: tarjetas, libranzas, créditos de almacén y codeudas? 🤔';
   return ({
     pnnc_monto_entidades: '¿Cuánto suman aproximadamente todas tus deudas con bancos y entidades, sin contar intereses?',
     pnnc_deudas_mora: '¿Cuántas de esas deudas llevan más de 3 meses sin pagarse, y cuánto suman más o menos?',

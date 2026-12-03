@@ -13,6 +13,19 @@ export function bitrixSummaryText(summary) {
   return String(summary).replace(/[\u{10000}-\u{10FFFF}\u200d\ufe0e\ufe0f]/gu, '');
 }
 
+// V1.2.11 (caso Wilmer, el mismo resumen 4 veces en la negociación): el campo
+// del resumen siempre se actualiza, pero un comentario nuevo en el historial
+// solo sale cuando cambian los datos o la cita. El motivo de atención y el
+// nombre de WhatsApp no cuentan como cambio.
+export function commentFingerprintText(summary) {
+  let skipping = false;
+  return String(summary).split(/\r?\n/).filter(line => {
+    if (line === 'CONTEXTO DE ATENCIÓN') { skipping = true; return false; }
+    if (skipping && FEEDBACK_HEADINGS.includes(line)) skipping = false;
+    return !skipping;
+  }).join('\n').replace(/; contacto de WhatsApp: [^.\n]*\./g, '.');
+}
+
 // Only our headings carry BBCode. Client text cannot inject links, mentions or tags.
 export function timelineSummary(summary) {
   return String(summary).split(/\r?\n/).map(line => {

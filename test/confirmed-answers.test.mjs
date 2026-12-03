@@ -148,3 +148,45 @@ test('V1.2.9: insolvencia se lee del chat aunque la IA no guarde los atributos (
   for(const text of ['jajaja que','¿cuánto cobran?']) assert.equal(evaluateEligibility(read([[Q1,text]])).status,'PENDIENTE');
   assert.equal(evaluateEligibility(read([[Q1,'60 millones'],[Q2,'bancos'],[Q3,'una, de 50 millones'],[Q4,'2']])).status,'POR_EVALUAR');
 });
+
+// V1.2.11: casos reales del 02 y 03/12/2026.
+test('V1.2.11: «¿Ese valor incluye todas tus deudas?» sin responder no descarta; la respuesta sí (casos Liz, Stupiñan, Karen)',()=>{
+  const Q1='¿Cúanto suman aproximadamente todas tus deudas, sin contar intereses? Por ejemplo: bancos, cooperativas, tarjetas, libranzas o almacenes 😊';
+  const QC='¿Ese valor incluye todas tus deudas: tarjetas, libranzas, créditos de almacén y codeudas? 🤔';
+  const msgs=list=>list.map(([kind,text])=>kind==='out'?{__typename:'WhatsAppOutTextMessage',text}:{__typename:'WhatsAppInTextMessage',text}).reverse();
+  const read=list=>({linea_interes:'PNNC',...reconcileQuestionnaireTimes({linea_interes:'PNNC'},msgs(list))});
+  // Liz: dijo 30 millones y el bot espera la confirmación.
+  const liz=read([['out',Q1],['in','30mlls'],['out',QC]]);
+  assert.equal(liz.pnnc_monto_entidades,'30 millones');assert.equal(liz.pnnc_confirmacion_monto,'pendiente');
+  const pending=evaluateEligibility(liz);
+  assert.equal(pending.status,'PENDIENTE');assert.equal(pending.reason,'PNNC_AMOUNT_TO_CONFIRM');
+  // Al confirmar, el monto bajo sí descarta.
+  for(const answer of ['Si','Sí, son todas','Con ninguna de las anteriores','Le debo eso solo a una entidad'])
+    assert.equal(evaluateEligibility(read([['out',Q1],['in','30mlls'],['out',QC],['in',answer]])).status,'NO_APLICA',answer);
+  // Un total nuevo reemplaza al anterior; «también debo…» deja el total por confirmar.
+  const more=read([['out',Q1],['in','30 millones'],['out',QC],['in','No, en total son 60 millones']]);
+  assert.equal(more.pnnc_monto_entidades,'60 millones');assert.notEqual(evaluateEligibility(more).status,'NO_APLICA');
+  const also=read([['out',Q1],['in','30 millones'],['out',QC],['in','No, también tengo deudas con tarjetas']]);
+  assert.equal(evaluateEligibility(also).status,'PENDIENTE');
+  // Sin la pregunta de confirmación, el monto bajo descarta como antes.
+  assert.equal(evaluateEligibility(read([['out',Q1],['in','20 millones']])).status,'NO_APLICA');
+  // Plural («¿Esos 5 millones incluyen todas tus deudas…?», caso Karen).
+  const karen=read([['out',Q1],['in','5 millones'],['out','Gracias por aclararlo 🙏 ¿Esos 5 millones incluyen todas tus deudas: tarjetas, libranzas, créditos de almacén y codeudas?']]);
+  assert.equal(karen.pnnc_confirmacion_monto,'pendiente');
+});
+test('V1.2.11: plazo aproximado con números claros se toma (caso Lilian)',()=>{
+  const Q='¡Genial! 💪 ¿A cuántos años sacaste el crédito y cuántos años llevas pagando? Por ejemplo: 20 años y llevo 5 pagando.';
+  const read=answer=>reconcileQuestionnaireTimes({},[{__typename:'WhatsAppInTextMessage',text:answer},{__typename:'WhatsAppOutTextMessage',text:Q}]);
+  assert.deepEqual(read('No recuerdo me toca revisar mañana creo que a 20 llevo 3 años'),{rch_plazo_inicial:'20 años',rch_tiempo_pagando:'3 años'});
+  assert.deepEqual(read('como a 15 y llevo 2 años más o menos'),{rch_plazo_inicial:'15 años',rch_tiempo_pagando:'2 años'});
+  assert.deepEqual(read('20 años y llevo 5 pagando'),{rch_plazo_inicial:'20 años',rch_tiempo_pagando:'5 años'});
+  // Sin números claros no se inventa nada.
+  assert.deepEqual(read('No recuerdo, me toca revisar'),{});
+});
+test('V1.2.11: «No sé» a los reportes queda como desconocido y no bloquea la agenda (caso Cathe)',()=>{
+  const fields={rch_banco:'Davivienda',rch_plazo_inicial:'20 años',rch_tiempo_pagando:'9 años',rch_puede_aumentar_cuota:'si',obligacion_vivienda_activa:'si'};
+  const updates=reconcileQuestionnaireTimes(fields,[{__typename:'WhatsAppInTextMessage',text:'No se'},
+    {__typename:'WhatsAppOutTextMessage',text:'Te cuento que tenemos convenio con Davivienda 🤩 ¿tienes reportes negativos en centrales de riesgo?'}]);
+  assert.equal(updates.rch_reportes_negativos,'desconocido');
+  assert.equal(evaluateEligibility({...fields,...updates}).status,'APLICA');
+});

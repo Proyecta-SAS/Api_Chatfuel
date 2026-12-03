@@ -23,7 +23,10 @@ function questionField(text){
   // V1.2.9: insolvencia. La IA de Chatfuel no siempre guarda estos datos
   // (caso ***3005), así que el conector los lee de la respuesta a cada pregunta.
   if(/cuantas de esas deudas.*(?:3|tres) meses/.test(t))return 'pnnc_mora';
-  if(/cuanto suman.*tus deudas|incluye todas tus deudas/.test(t))return 'pnnc_monto_entidades';
+  // V1.2.11 (caso Liz ***9695): «¿Ese valor incluye todas tus deudas…?» confirma
+  // el monto; mientras no la responda, un monto bajo no es un descarte.
+  if(/incluyen? todas (?:tus|sus|las) deudas/.test(t))return 'pnnc_monto_confirmacion';
+  if(/cuanto suman.*tus deudas/.test(t))return 'pnnc_monto_entidades';
   if(/(?:bancos|entidades).*(?:personas|particulares)/.test(t))return 'pnnc_tipo_acreedor';
   if(/cuantas entidades/.test(t))return 'pnnc_acreedores';
   if(/(?:con que|cual).*banco|(?:banco|entidad).*credito/.test(t))return 'rch_banco';
@@ -65,6 +68,15 @@ function pnncAnswer(text,field){
     return people&&!entities&&/\b(?:solo|solamente|unicamente|todas?)\b/.test(t)?{pnnc_monto_entidades:'0'}:{};
   }
   if(field==='pnnc_acreedores'){const n=countOf(t);return n===null?{}:{pnnc_acreedores:String(n)};}
+  if(field==='pnnc_monto_confirmacion'){
+    // «No, también debo…»: hay más deudas; el total sigue por confirmar.
+    if(/\b(?:tambien|ademas|aparte|otras? deudas?|mas deudas)\b/.test(t))return {pnnc_confirmacion_monto:'pendiente'};
+    // Un total nuevo («son 40 millones», «No, en total 50») reemplaza al anterior.
+    const plain=/^(?:(?:no|bueno|en total|el total es|son|serian|seria|como|unos|mas o menos|aproximadamente)[,\s]+)*\$?\s*\d/.test(t);
+    const amount=plain?amountMillions(t.replace(/\b(?:no|bueno|en total|el total es|son|serian|seria|o mas|mas o menos|aproximadamente|como|unos|cerca de)\b/g,' ')):null;
+    if(amount===null&&/^no\b.*\d/.test(t))return {pnnc_confirmacion_monto:'pendiente'};
+    return {...(amount!==null?{pnnc_monto_entidades:`${amount} millones`}:{}),pnnc_confirmacion_monto:'si'};
+  }
   return {};
 }
 function answer(text,field){
@@ -110,8 +122,18 @@ function answer(text,field){
 // una sola respuesta a la pregunta combinada. Sin los dos, no se guarda nada.
 function terms(text){
   if(/[?¿]/.test(text))return {};
-  const t=numberWords(normalize(text).replace(/[.!]+$/,'').replace(/\s+/g,' ').trim());
-  const m=t.match(/^(?:lo (?:saque|tome) a |a |de )?(\d+) anos?\s*(?:,|y)?\s*(?:ya\s+)?(?:llevo|he pagado|pague|tengo|voy en|voy)?\s*(?:pagando\s+)?(\d+)(?:\s*(anos?|mes(?:es)?|cuotas?))?(?:\s+pagad[oa]s|\s+pagando)?$/);
+  const base=numberWords(normalize(text).replace(/[.!]+$/,'').replace(/\s+/g,' ').trim());
+  // V1.2.11 (caso Lilian ***1734): un plazo aproximado con números claros
+  // («No recuerdo… creo que a 20 llevo 3 años») se toma; el asesor lo valida.
+  const hedged=base.match(/\b(?:creo que|calculo que|pienso que|mas o menos|aproximadamente|aprox|como)\s+(.*)$/)?.[1]
+    ?.replace(/\s+(?:mas o menos|aproximadamente|creo)$/,'');
+  let m=null;
+  for(const t of [base,hedged].filter(Boolean)){
+    m=t.match(/^(?:lo (?:saque|tome) a |a |de )?(\d+) anos?\s*(?:,|y)?\s*(?:ya\s+)?(?:llevo|he pagado|pague|tengo|voy en|voy)?\s*(?:pagando\s+)?(\d+)(?:\s*(anos?|mes(?:es)?|cuotas?))?(?:\s+pagad[oa]s|\s+pagando)?$/)
+      // Sin «años» tras el plazo, el verbo («llevo», «he pagado») separa los dos tiempos.
+      || t.match(/^(?:lo (?:saque|tome) a |a |de )?(\d+)\s*(?:,|y)?\s*(?:ya\s+)?(?:llevo|he pagado|pague|voy en)\s+(?:pagando\s+)?(\d+)(?:\s*(anos?|mes(?:es)?|cuotas?))?(?:\s+pagad[oa]s|\s+pagando)?$/);
+    if(m)break;
+  }
   if(!m)return {};
   const original=Number(m[1])*12;
   const paid=durationMonths(`${m[2]} ${m[3]||'anos'}`);
@@ -141,12 +163,15 @@ function explicitProduct(text) {
 // Only explicit customer answers to the actual preceding question can replace
 // captured values. The latest correction wins; bot examples are never facts.
 export function reconcileQuestionnaireTimes(fields,messages=[]){
-  const updates={};let question=null;
+  const updates={};let question=null,awaitingConfirmation=false;
   for(const message of [...messages].reverse()){
     if(message.__typename==='WhatsAppOutTextMessage'){
-      question=questionField(message.text||'');continue;
+      question=questionField(message.text||'');
+      if(question==='pnnc_monto_confirmacion')awaitingConfirmation=true;
+      continue;
     }
     if(message.__typename!=='WhatsAppInTextMessage')continue;
+    if(question==='pnnc_monto_confirmacion')awaitingConfirmation=false;
     const text=message.text||'',normalized=normalize(text);
     const originalCorrection=normalized.match(/^lo (?:saque|tome|adquiri) a (\d+(?:[.,]\d+)? anos?)\b(?:\s+y\s+(?:llevo|he pagado)\b.*)?[.!]*$/);
     if(originalCorrection && !/[?¿]/.test(text)) updates.rch_plazo_inicial=originalCorrection[1];
@@ -171,5 +196,6 @@ export function reconcileQuestionnaireTimes(fields,messages=[]){
     // A customer can correct a typo in a second consecutive message before the
     // assistant replies (for example "Ni", then "No"). Keep that question.
   }
+  if(awaitingConfirmation)updates.pnnc_confirmacion_monto='pendiente';
   return Object.fromEntries(Object.entries(updates).filter(([field,value])=>String(fields[field]??'')!==value));
 }

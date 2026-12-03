@@ -10,7 +10,11 @@ test('la guía clasifica sin asignar puntaje y calcula meses restantes',()=>{
 test('la guía mide tiempo restante y no impone antigüedad mínima ni confunde mora con reportes',()=>{
   assert.equal(evaluateRchEligibility({...profile,rch_tiempo_pagando:'1 año'}).status,'APLICA');
   assert.equal(evaluateRchEligibility({...profile,rch_tiempo_pagando:'19 años'}).status,'NO_APLICA');
-  assert.equal(evaluateRchEligibility({...profile,estado_pago:'en mora',rch_reportes_negativos:'desconocido'}).status,'PENDIENTE');
+  // V1.2.11: «no sé» a los reportes no los convierte en reporte (ni la mora);
+  // la agenda sigue y el asesor lo valida. Sin respuesta, sigue pendiente.
+  const unsure=evaluateRchEligibility({...profile,estado_pago:'en mora',rch_reportes_negativos:'desconocido'});
+  assert.equal(unsure.status,'APLICA');assert.equal(unsure.reportsUnsure,true);
+  assert.equal(evaluateRchEligibility({...profile,estado_pago:'en mora',rch_reportes_negativos:'pendiente'}).status,'PENDIENTE');
 });
 for(const bank of ['BBVA Colombia','Itaú','Credifamilia','Caja de compensación','Cooperativa']){
   test(`descarta la entidad excluida: ${bank}`,()=>assert.equal(evaluateRchEligibility({...profile,rch_banco:bank}).reason,'BANK_EXCLUDED'));
@@ -26,7 +30,7 @@ test('el límite de cinco años usa meses exactos',()=>{
   assert.equal(evaluateRchEligibility({...profile,rch_tiempo_pagando:'181 meses'}).status,'NO_APLICA');
 });
 test('datos desconocidos, rangos y tiempos inconsistentes quedan pendientes',()=>{
-  for(const patch of [{rch_reportes_negativos:'no sé'},{rch_puede_aumentar_cuota:'tal vez'},
+  for(const patch of [{rch_reportes_negativos:'pendiente'},{rch_reportes_negativos:''},{rch_puede_aumentar_cuota:'tal vez'},
     {rch_tiempo_pagando:'entre 4 y 6 años'},{rch_tiempo_pagando:'10'},{rch_tiempo_pagando:'21 años'},
     {rch_banco:'no es BBVA, es otro'}])assert.equal(evaluateRchEligibility({...profile,...patch}).status,'PENDIENTE');
 });
@@ -60,4 +64,13 @@ test('V1.1.0: tras reportes pregunta plazo y tiempo juntos y deja la cuota para 
   assert.match(eligibilityMessage(capacity),/^El paso a seguir es validar si puedes aumentar mínimamente tu cuota mensual/);
   assert.doesNotMatch(eligibilityMessage(capacity),/90 ?%|viabilidad/);
   assert.match(eligibilityMessage(evaluateRchEligibility({})),/Con qué banco tienes tu crédito hipotecario o leasing habitacional/);
+});
+
+test('V1.2.11: «no sé» a los reportes deja pasar a la agenda; un «sí» confirmado sigue descartando (caso Cathe)',()=>{
+  for(const value of ['no sé','No se','desconocido','no estoy segura','no recuerdo']){
+    const r=evaluateRchEligibility({...profile,rch_reportes_negativos:value});
+    assert.equal(r.status,'APLICA',value);assert.equal(r.reportsUnsure,true,value);assert.deepEqual(r.missing,[],value);
+  }
+  assert.equal(evaluateRchEligibility({...profile,rch_reportes_negativos:'si'}).reason,'NEGATIVE_REPORTS');
+  assert.equal(evaluateRchEligibility({...profile,rch_reportes_negativos:'no'}).reportsUnsure,false);
 });

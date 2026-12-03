@@ -5,7 +5,7 @@ import { bogotaToday, candidateDates, parseBitrixDate, weekdayForDate } from './
 import { calculateAdvisorDateSlots } from './appointmentAdvisorAvailability.js';
 import { requireBitrixEventId } from './appointmentBooking.js';
 import { confirmedCalendarOwner } from './confirmedEvent.js';
-import { DEAL_SUMMARY_FIELD, timelineSummary, bitrixSummaryText, withAppointmentSummary, PROFILE_FEEDBACK_VERSION } from './profileSummary.js';
+import { DEAL_SUMMARY_FIELD, timelineSummary, bitrixSummaryText, withAppointmentSummary, PROFILE_FEEDBACK_VERSION, commentFingerprintText } from './profileSummary.js';
 import { APPOINTMENT_DURATION_MINUTES } from './policy.js';
 import { evaluateEligibility } from './eligibility.js';
 import { synchronizeRejection, REJECTION_CATEGORIES, REJECTION_ROUTES } from './rejection.js';
@@ -124,7 +124,10 @@ export function createSchedulingService({ database, bitrix, calendar = bitrix, a
         if (await bitrix.call('crm.deal.update', { id, fields: { [DEAL_SUMMARY_FIELD]: summary } }) !== true
           || (await readDeal())[DEAL_SUMMARY_FIELD] !== summary) fail('SUMMARY_NOT_CONFIRMED');
       }
-      const hash = createHash('sha256').update(`${id}|${profile.clientCode}|${summary}`).digest('hex');
+      const hash = createHash('sha256').update(`${id}|${profile.clientCode}|${commentFingerprintText(summary)}`).digest('hex');
+      // Huella anterior a V1.2.11 (texto completo): ese mismo resumen ya se comentó.
+      const legacyHash = createHash('sha256').update(`${id}|${profile.clientCode}|${summary}`).digest('hex');
+      if (await db.commentStatus(legacyHash) === 'confirmed') return;
       if (await db.claimComment(hash, id)) {
         const commentId = await bitrix.call('crm.timeline.comment.add', { fields: {
           ENTITY_ID: id, ENTITY_TYPE: 'deal', COMMENT: timelineSummary(summary),

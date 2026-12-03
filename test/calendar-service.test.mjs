@@ -145,7 +145,7 @@ async function scenarios(t, create) {
   });
   await t.test('la agenda rechaza casos descartados e incompletos antes de crear el evento',async()=>{
     for(const patch of [{rch_banco:'BBVA'},{rch_reportes_negativos:'si'},{rch_puede_aumentar_cuota:'no'},
-      {rch_tiempo_pagando:'15 años'},{rch_plazo_inicial:''},{rch_banco:''},{rch_reportes_negativos:'desconocido'},
+      {rch_tiempo_pagando:'15 años'},{rch_plazo_inicial:''},{rch_banco:''},{rch_reportes_negativos:'pendiente'},
       {rch_puede_aumentar_cuota:'desconocido'},{obligacion_vivienda_activa:''}]){
       const f=await create();const code=await f.profile();const current=await f.store.getProfile(code);
       await f.service.upsert({phone:current.phone,answers:{...current.data.answers,...patch}});
@@ -308,6 +308,28 @@ async function scenarios(t, create) {
     assert.ok(comment.COMMENT.includes('\n\n'));
     await f.service.upsert({...body,summary:'RESUMEN Y FEEDBACK DE DALIA\n\nDatos nuevos'});
     assert.match(f.summary,/Datos nuevos/);
+    assert.equal(f.calls.filter(c=>c.method==='crm.timeline.comment.add').length,2);
+  });
+  await t.test('V1.2.11: si solo cambia el motivo de atención o el nombre de WhatsApp, el campo se actualiza sin otro comentario (caso Wilmer)',async()=>{
+    const f=await create();
+    const make=(name,context)=>`RESUMEN Y FEEDBACK DE CHATFUEL
+
+DATOS RECOPILADOS
+• Perfilamiento RCH recibido por Chatfuel${name}.
+• Entidad del crédito: Davivienda.
+
+CONTEXTO DE ATENCIÓN
+• ${context}
+
+ANÁLISIS PARA EL ASESOR
+• APLICA.`;
+    await f.service.upsert({phone:'573000000001',summary:make('; contacto de WhatsApp: 🚍','Motivo de atención: solicitud de agendamiento.')});
+    await f.service.upsert({phone:'573000000001',summary:make('','Motivo de atención: solicitud de agendamiento.')});
+    await f.service.upsert({phone:'573000000001',summary:make('','Motivo de atención: perfilamiento por WhatsApp con Chatfuel.')});
+    assert.match(f.summary,/perfilamiento por WhatsApp/);
+    assert.equal(f.calls.filter(c=>c.method==='crm.timeline.comment.add').length,1);
+    // Un dato nuevo sí deja un comentario nuevo.
+    await f.service.upsert({phone:'573000000001',summary:make('','Motivo de atención: perfilamiento por WhatsApp con Chatfuel.').replace('Davivienda','Bancolombia')});
     assert.equal(f.calls.filter(c=>c.method==='crm.timeline.comment.add').length,2);
   });
   await t.test('campo ignorado por Bitrix no confirma resumen; el reintento recupera sin duplicar',async()=>{

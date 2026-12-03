@@ -26,7 +26,7 @@ function fixture({ initial = {}, bookingError = null, invalidBooking = false,
   human = false, live = true, failLead = false, latestText = 'Sí, quiero agendar una llamada',
   naturalStatus = 'closed', naturalAssignee = 'FuelyAIAssignee', botReplied = true, botReplyText = undefined, staleHandoffIndex = false, previousReply = '', olderMessages = [], availabilitySlots = SLOTS,
   inaccessibleEarlierContact = false, transferredEarlierContact = false, externalEarlierContact = false,
-  database = null, stagePending = false, resolveError = null, resolveErrorCode = null, availabilityErrors = [], bookingMessages = [], bookingBarrier = null, incomingSentTime = new Date(START).toISOString() } = {}) {
+  database = null, stagePending = false, resolveError = null, resolveErrorCode = null, availabilityErrors = [], bookingMessages = [], bookingBarrier = null, incomingSentTime = new Date(START).toISOString(), extraEnv = {} } = {}) {
   const fields = { nombre_completo: 'Persona de Prueba', ciudad_municipio: 'Bogotá',
     obligacion_vivienda_activa: 'si',rch_banco:'Bancolombia',rch_reportes_negativos:'no',rch_puede_aumentar_cuota:'si',
     rch_plazo_inicial:'20 años',rch_tiempo_pagando:'10 años', ...initial };
@@ -101,7 +101,7 @@ function fixture({ initial = {}, bookingError = null, invalidBooking = false,
     throw new Error(`Unexpected mocked endpoint: ${url}`);
   };
   const handle = createHandler({ env: { CHATFUEL_BOT_ID: 'mock-bot', CHATFUEL_BOOKING_SECRET: SECRET,
-    CHATFUEL_API_TOKEN: 'mock-chatfuel-token', CHATFUEL_BOOKING_FLOW_ID: 'mock-flow' }, fetchImpl: mockFetch, now: () => time, database, scheduling: { isTransferredClient:async phone=>transferredEarlierContact && phone==='573000000002', request: async (path, body, key) => {
+    CHATFUEL_API_TOKEN: 'mock-chatfuel-token', CHATFUEL_BOOKING_FLOW_ID: 'mock-flow', ...extraEnv }, fetchImpl: mockFetch, now: () => time, database, scheduling: { isTransferredClient:async phone=>transferredEarlierContact && phone==='573000000002', request: async (path, body, key) => {
       if(resolveErrorCode && path.endsWith('/leads/resolve'))throw Object.assign(new Error(resolveErrorCode),{code:resolveErrorCode,retryable:false});
       const response = await mockFetch('local:' + path, { body: JSON.stringify(body), headers: { 'Idempotency-Key': key } });
       const result = await response.json();
@@ -188,13 +188,24 @@ test('una aceptación repetida tras el acuse retoma la oferta aceptada una sola 
     assert.equal(f.calls.filter(c=>c.payload.query?.includes('mutation NaturalBookingFlow')).length,1);
     assert.equal(f.bookings().length,0);
   }
+  // V1.2.11: desde el flujo del 30/11 el anuncio de la IA («Revisemos los
+  // horarios para tu cita») abre la agenda aunque el sí fuera a la cuota; si el
+  // cliente vuelve a escribir antes de que se abra, el anuncio sigue valiendo una vez.
   const f=fixture({latestText:'si',initial:{'last user freeform input':'si'},
     previousReply:'¡Con gusto! Revisemos los horarios para tu cita',olderMessages:[
       {__typename:'WhatsAppInTextMessage',text:'si'},
       {__typename:'WhatsAppOutTextMessage',text:'¿Puedes aumentar un poco la cuota?'},
     ]});
-  await f.handle.synchronizeHandoffs();
-  assert.equal(f.calls.filter(c=>c.payload.query?.includes('mutation NaturalBookingFlow')).length,0);
+  await f.handle.synchronizeHandoffs();await f.handle.synchronizeHandoffs();
+  assert.equal(f.calls.filter(c=>c.payload.query?.includes('mutation NaturalBookingFlow')).length,1);
+  // Si el flujo ya mostró los horarios después del anuncio, no se vuelve a abrir.
+  const shown=fixture({latestText:'si',initial:{'last user freeform input':'si'},
+    previousReply:'🗓️ Estos son los horarios disponibles para tu asesoría virtual de 30 minutos (hora de Colombia): 1. 9:00 a. m.',olderMessages:[
+      {__typename:'WhatsAppOutTextMessage',text:'¡Con gusto! Revisemos los horarios para tu cita'},
+      {__typename:'WhatsAppInTextMessage',text:'si'},
+    ]});
+  await shown.handle.synchronizeHandoffs();
+  assert.equal(shown.calls.filter(c=>c.payload.query?.includes('mutation NaturalBookingFlow')).length,0);
 });
 
 test('V1.2.6: una cita que ya pasó no impide abrir la agenda de una nueva solicitud',async()=>{
@@ -400,7 +411,7 @@ test('aceptación enfática y petición directa de horarios recuperan el flujo u
 });
 
 test('un filtro pendiente no consulta ni reserva; solo pregunta el dato que falta',async()=>{
-  for(const initial of [{rch_banco:''},{rch_reportes_negativos:'desconocido'},
+  for(const initial of [{rch_banco:''},{rch_reportes_negativos:'pendiente'},
     {rch_puede_aumentar_cuota:'desconocido'},{rch_plazo_inicial:'aproximadamente 20 años'},{rch_tiempo_pagando:''}]){
     const f=fixture({initial});const result=await f.request('start');
     assert.equal(result.done,'si');assert.equal(f.fields.rch_estado_elegibilidad,'PENDIENTE');
@@ -1634,4 +1645,78 @@ test('V1.2.7: «¿Te comparto la agenda?» espera un sí; la frase afirmativa si
   assert.equal(re.test(n('Listo: tu caso se puede revisar. Te comparto la agenda.')),true);
   assert.equal(re.test(n('¡Con gusto! 😊 Revisemos los horarios para tu cita')),true);
   assert.equal(offers('¡Listo! Tu caso se puede revisar 🤝 ¿Te comparto la agenda? 📅'),true);
+});
+
+// V1.2.11: casos reales del 02 y 03/12/2026.
+const ANSWER_AMOUNT = 'No te puedo indicar un monto o porcentaje exacto desde aquí 😊 Ese detalle lo revisa un asesor según tu crédito y tus condiciones.';
+test('V1.2.11: una pregunta del cliente justo después del anuncio de agenda no la bloquea (caso Veronica)', async () => {
+  const f = fixture({ latestText: '¿Cuánto debería aumentar?', previousReply: CAPACITY_V110, botReplyText: INVITE_V110,
+    initial: { 'last user freeform input': '¿Cuánto debería aumentar?' } });
+  await f.handle.synchronizeHandoffs();
+  assert.equal(routesOf(f), 1);
+  assert.equal(f.bookings().length, 0);
+});
+test('V1.2.11: «Ok» o «Hola» después del anuncio abre la agenda una sola vez (casos Carlos y Jose Campiño)', async () => {
+  for (const [latestText, botReplyText] of [['Ok', 'Perfecto 😊 Te cuento: la asesoría inicial es gratuita; los honorarios de una gestión posterior los confirma un asesor.'],
+    ['Puedo pagar 300.000 mas', 'Perfecto 😊 Eso confirma que sí podrías aumentar un poco la cuota.'],
+    ['Hola', '¿Te interesa 1️⃣ la reducción de crédito hipotecario o 2️⃣ el proceso de insolvencia? 🙂']]) {
+    const f = fixture({ latestText, botReplyText, previousReply: INVITE_V110,
+      olderMessages: [{ __typename: 'WhatsAppInTextMessage', id: 'yes-1', text: 'Si' }, { __typename: 'WhatsAppOutTextMessage', id: 'cap-1', text: CAPACITY_V110 }],
+      initial: { 'last user freeform input': latestText } });
+    await f.handle.synchronizeHandoffs(); await f.handle.synchronizeHandoffs();
+    assert.equal(routesOf(f), 1, latestText);
+    assert.equal(f.bookings().length, 0, latestText);
+  }
+});
+test('V1.2.11: un anuncio viejo, rechazado o ya respondido por el flujo no abre la agenda', async () => {
+  const old = fixture({ latestText: 'Hola', botReplyText: '¿Te interesa 1️⃣ o 2️⃣?', previousReply: '',
+    olderMessages: [{ __typename: 'WhatsAppOutTextMessage', id: 'h-old', text: INVITE_V110, sentTime: new Date(START - 31 * 60_000).toISOString() },
+      { __typename: 'WhatsAppInTextMessage', id: 'yes-1', text: 'Si' }],
+    initial: { 'last user freeform input': 'Hola' } });
+  await old.handle.synchronizeHandoffs();
+  assert.equal(routesOf(old), 0);
+  const declined = fixture({ latestText: 'Ya no me interesa, gracias', botReplyText: 'Entiendo 😊', previousReply: INVITE_V110,
+    initial: { 'last user freeform input': 'Ya no me interesa, gracias' } });
+  await declined.handle.synchronizeHandoffs();
+  assert.equal(routesOf(declined), 0);
+  const notQualified = fixture({ latestText: '¿Cuánto cuesta?', botReplyText: 'La asesoría inicial es gratuita 😊', previousReply: '¿Con qué banco tienes tu crédito?',
+    initial: { rch_puede_aumentar_cuota: '', 'last user freeform input': '¿Cuánto cuesta?' } });
+  await notQualified.handle.synchronizeHandoffs();
+  assert.equal(routesOf(notQualified), 0);
+});
+test('V1.2.11: si Bitrix tarda más de lo que espera Chatfuel, la confirmación se muestra sola (caso Jefferson)', async () => {
+  const late = fixture({ extraEnv: { CHATFUEL_REPLY_LIMIT_MS: '0' } });
+  await prepareOptions(late); await late.request('step', '1');
+  const done = await late.request('step', 'sí');
+  assert.match(done.message, /quedó agendada/);
+  assert.equal(late.bookings().length, 1);
+  assert.equal(routesOf(late), 1);
+  // A tiempo: no se reabre el flujo.
+  const fast = fixture();
+  await prepareOptions(fast); await fast.request('step', '1'); await fast.request('step', 'sí');
+  assert.equal(fast.bookings().length, 1);
+  assert.equal(routesOf(fast), 0);
+});
+test('V1.2.11: «Hoy 3 30 pm» con espacio entre hora y minutos elige el horario (caso Wilmer)', async () => {
+  const slots = [{ startAt: '2026-11-04T15:00:00Z', endAt: '2026-11-04T15:30:00Z', advisorId: 'advisor-one' },
+    { startAt: '2026-11-04T20:30:00Z', endAt: '2026-11-04T21:00:00Z', advisorId: 'advisor-one' }];
+  for (const answer of ['3 30 pm', 'mañana 3 30 pm', 'Mañana 3 30 p. m.']) {
+    const f = fixture({ availabilitySlots: slots });
+    await f.request('start');
+    const picked = await f.request('step', answer);
+    assert.match(picked.message, /^Elegiste .* 3:30 p\. m\./, answer);
+    assert.equal(f.bookings().length, 0);
+  }
+});
+test('V1.2.11: un nombre de WhatsApp sin letras no deja «contacto de WhatsApp: .» en el resumen (caso Wilmer)', () => {
+  const fields = { rch_banco: 'Davivienda', rch_reportes_negativos: 'no', rch_puede_aumentar_cuota: 'si', rch_plazo_inicial: '20 años', rch_tiempo_pagando: '10 años', obligacion_vivienda_activa: 'si' };
+  assert.doesNotMatch(profileComment(fields, { displayName: '🚍' }), /contacto de WhatsApp/);
+  assert.match(profileComment(fields, { displayName: 'Cathe 🌸' }), /contacto de WhatsApp: Cathe/);
+});
+test('V1.2.11: «No sé» a los reportes abre los horarios y queda para el asesor (caso Cathe)', async () => {
+  const f = fixture({ initial: { rch_reportes_negativos: 'desconocido' } });
+  const result = await f.request('start');
+  assert.match(result.message, /horarios disponibles/);
+  assert.equal(f.bookings().length, 0);
+  assert.match(profileComment({ ...f.fields }), /el cliente no está seguro/);
 });
