@@ -1,3 +1,6 @@
+## V1.2.12 — 09/12/2026
+- Insolvencia: el monto mínimo pasa de 35 a 40 millones (40 o más aplica), igual que DalIA.
+
 ## V1.2.11 — 03/12/2026
 - Agenda: si el cliente ya calificó y la IA anunció la agenda («Te comparto la agenda»), los horarios se abren aunque el cliente escriba después «Ok», «Hola» o una pregunta (una sola vez por anuncio, máximo 30 minutos; no si rechaza o si el flujo ya mostró horarios).
 - RCH: «No sé» a los reportes negativos ya no bloquea los horarios; queda en DATOS POR CONFIRMAR para el asesor. Un «sí» confirmado sigue descartando.

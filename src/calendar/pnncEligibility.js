@@ -4,7 +4,8 @@
 // se descarta por un dato que el cliente no confirmó.
 export const PNNC_POLICY_VERSION = 'pnnc-2026-12-01-chatfuel-v1';
 export const PNNC_QUESTION_FIELDS = ['pnnc_monto_entidades', 'pnnc_deudas_mora', 'pnnc_monto_mora', 'pnnc_acreedores'];
-export const PNNC_MINIMUM_MILLIONS = 35;
+// V1.2.12: desde 40 millones aplica (antes 35), igual que DalIA.
+export const PNNC_MINIMUM_MILLIONS = 40;
 const normalize = value => String(value ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
 const WORDS = { cero: 0, ninguna: 0, ninguno: 0, una: 1, uno: 1, un: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5,
   seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10 };

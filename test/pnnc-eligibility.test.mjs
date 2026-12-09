@@ -32,3 +32,8 @@ test('sin linea_interes=PNNC se usa el filtro RCH de siempre', () => {
   assert.match(evaluateEligibility({ ...ok, linea_interes: 'RCH' }).policyVersion, /^rch-/);
   assert.match(evaluateEligibility(ok).policyVersion, /^pnnc-/);
 });
+test('V1.2.12: insolvencia aplica desde 40 millones', () => {
+  const base = { pnnc_deudas_mora: '3', pnnc_monto_mora: '30 millones', pnnc_acreedores: '3' };
+  assert.equal(evaluatePnncEligibility({ ...base, pnnc_monto_entidades: '38 millones' }).reason, 'PNNC_AMOUNT_BELOW_MINIMUM');
+  assert.notEqual(evaluatePnncEligibility({ ...base, pnnc_monto_entidades: '40 millones' }).reason, 'PNNC_AMOUNT_BELOW_MINIMUM');
+});
