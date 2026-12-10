@@ -7,7 +7,7 @@ import { PNNC_QUESTION_FIELDS, PNNC_POLICY_VERSION } from './calendar/pnncEligib
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.2.12';
+export const RELEASE_VERSION = '1.2.13';
 const NATURAL_BOOKING_REPLY_WAIT_MS = 10_000;
 // A full contact scan can take several minutes; an accepted invitation must
 // still be found. Intent hashes keep each message from routing twice.
@@ -917,7 +917,8 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
                 handoffStatus.transferredContacts++;continue;
               }
               if (error.code === 'TELEFONO_AMBIGUO') ambiguousContacts++;
-              else handoffStatus.rejectionSyncLastError = 'REJECTION_SYNC_FAILED';
+              // V1.2.13: el código real (sin datos del cliente) permite saber por qué falla.
+              else handoffStatus.rejectionSyncLastError = 'REJECTION_SYNC_FAILED' + (/^[A-Z0-9_]{3,60}$/.test(String(error?.code ?? '')) ? ':' + error.code : '');
             }
             continue;
           }

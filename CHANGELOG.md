@@ -1,3 +1,7 @@
+## V1.2.13 — 10/12/2026
+- Línea de servicio: un «1» o «2» solo elige servicio cuando responde a la plantilla o al menú «¿Te interesa 1️⃣ … o 2️⃣ …?». El «2» con el que el cliente elige un horario ya no lo pasa a insolvencia ni le pregunta por sus deudas (caso 8275 del 06/12).
+- Salud: el error de sincronización de descartes muestra su código real (por ejemplo `REJECTION_SYNC_FAILED:INVALID_BITRIX_DEAL`) para poder corregirlo.
+
 ## V1.2.12 — 09/12/2026
 - Insolvencia: el monto mínimo pasa de 35 a 40 millones (40 o más aplica), igual que DalIA.
 

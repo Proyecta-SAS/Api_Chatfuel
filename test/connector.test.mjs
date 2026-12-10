@@ -1638,6 +1638,23 @@ test('V1.2.2: eligió «1» y acepta la insolvencia que le ofrece el asistente (
   assert.equal(templateLine([inc('Sí'),bot('¿Tienes reportes negativos en centrales de riesgo?'),inc('Bancolombia'),...base]),'RCH');
 });
 
+test('V1.2.13: el «2» de un horario no cambia la línea a insolvencia (caso 8275 del 06/12)',async()=>{
+  const { templateLine } = await import('../src/calendar/eligibility.js');
+  const inc=text=>({__typename:'WhatsAppInTextMessage',text}), bot=text=>({__typename:'WhatsAppOutTextMessage',text});
+  const slots=bot('No logré identificar el horario. Te dejo de nuevo las opciones; respóndeme solo con el número:\n\n1. 9:00 a. m.\n2. 10:00 a. m.');
+  const chat=[inc('2'),slots,inc('Por favor'),bot('¿Tienes reportes negativos en centrales de riesgo?'),inc('No sra'),inc('Por favor'),
+    {__typename:'WhatsAppInTemplateQuickReplyButtonClickMessage'},{__typename:'WhatsAppOutTemplateMessage'}];
+  assert.equal(templateLine(chat),null);
+  // Con «1» a la plantilla, el «2» del horario sigue siendo RCH.
+  assert.equal(templateLine([inc('2'),slots,inc('20 y llevo 6 meses'),inc('1'),{__typename:'WhatsAppOutTemplateMessage'}]),'RCH');
+  // El menú del asistente sí espera la elección.
+  const menu=bot('¿Te interesa 1️⃣ la reducción de crédito hipotecario o 2️⃣ el proceso de insolvencia? 😊');
+  assert.equal(templateLine([inc('2'),menu,inc('hola'),{__typename:'WhatsAppOutTemplateMessage'}]),'PNNC');
+  assert.equal(templateLine([inc('1'),menu,inc('👍'),{__typename:'WhatsAppOutTemplateMessage'}]),'RCH');
+  // Solo la primera respuesta tras el menú elige; un «2» posterior no.
+  assert.equal(templateLine([inc('2'),bot('¿Cuántos años llevas pagando?'),inc('hola'),menu,inc('ok'),{__typename:'WhatsAppOutTemplateMessage'}]),null);
+});
+
 test('V1.2.7: «¿Te comparto la agenda?» espera un sí; la frase afirmativa sigue abriendo la agenda',async()=>{
   const {AI_BOOKING_HANDOFF_FOR_TEST:re,offersBookingForTest:offers}=await import('../src/connector.mjs');
   const n=t=>t.normalize('NFD').replace(/[̀-ͯ]/g,'').trim().toLowerCase();

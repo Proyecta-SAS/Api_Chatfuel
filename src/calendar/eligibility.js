@@ -22,14 +22,17 @@ const plain = value => String(value ?? '').normalize('NFD').replace(/[̀-ͯ]/g, 
  * de nuevo su servicio.
  */
 export function templateLine(messages = []) {
-  let line = null, afterTemplate = false, offeredPnnc = false;
+  // V1.2.13: un «1» o «2» solo elige servicio si responde a la plantilla o al
+  // menú «¿Te interesa 1️⃣ … o 2️⃣ …?». El «2» de un horario no es insolvencia.
+  let line = null, afterTemplate = false, offeredPnnc = false, awaitingChoice = false;
   for (const message of [...messages].reverse()) {
-    if (/Template/.test(message?.__typename || '')) { line = null; afterTemplate = true; offeredPnnc = false; continue; }
+    if (/Template/.test(message?.__typename || '')) { line = null; afterTemplate = true; offeredPnnc = false; awaitingChoice = true; continue; }
     // Eligió «1» pero cuenta deudas que no son de vivienda: si acepta la
     // insolvencia que le ofrece el asistente, cambia de línea (caso Mariela).
     if (message?.__typename === 'WhatsAppOutTextMessage') {
       const out = plain(message.text);
       offeredPnnc = line === 'RCH' && /insolvencia/.test(out) && /\?\s*\S*\s*$/.test(out);
+      if (/(?:^|\D)1\D[\s\S]*(?:reduc|hipotec)[\s\S]*(?:^|\D)2\D[\s\S]*insolven/.test(out)) awaitingChoice = true;
       continue;
     }
     if (offeredPnnc && message?.__typename === 'WhatsAppInTextMessage') {
@@ -39,8 +42,10 @@ export function templateLine(messages = []) {
     }
     if (!afterTemplate || line || message?.__typename !== 'WhatsAppInTextMessage') continue;
     const text = plain(message.text).replace(/[^\w ]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (/^(?:la |el |opcion |numero )?(?:2|dos|segund[oa])\b/.test(text) || /\binsolven/.test(text)) line = 'PNNC';
-    else if (/^(?:la |el |opcion |numero )?(?:1|uno|primer[oa])\b/.test(text) || /\b(?:reduc|hipotec)/.test(text)) line = 'RCH';
+    const choosing = awaitingChoice;
+    awaitingChoice = false;
+    if ((choosing && /^(?:la |el |opcion |numero )?(?:2|dos|segund[oa])\b/.test(text)) || /\binsolven/.test(text)) line = 'PNNC';
+    else if ((choosing && /^(?:la |el |opcion |numero )?(?:1|uno|primer[oa])\b/.test(text)) || /\b(?:reduc|hipotec)/.test(text)) line = 'RCH';
   }
   return line;
 }
