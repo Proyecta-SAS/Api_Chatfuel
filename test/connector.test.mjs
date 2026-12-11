@@ -20,7 +20,7 @@ const SLOTS = [
   { startAt: '2026-11-05T19:40:00Z', advisorId: 'advisor-two' },
   { startAt: '2026-11-05T20:20:00Z', advisorId: 'advisor-two' },
   { startAt: '2026-11-06T16:00:00Z', advisorId: 'advisor-one' },
-].map(slot => ({ ...slot, endAt: new Date(Date.parse(slot.startAt) + 1_800_000).toISOString() }));
+].map(slot => ({ ...slot, endAt: new Date(Date.parse(slot.startAt) + 2_700_000).toISOString() }));
 
 function fixture({ initial = {}, bookingError = null, invalidBooking = false,
   human = false, live = true, failLead = false, latestText = 'Sí, quiero agendar una llamada',
@@ -77,7 +77,9 @@ function fixture({ initial = {}, bookingError = null, invalidBooking = false,
       if (failure === 'network') throw new TypeError('Synthetic network error');
       if (failure) return Response.json({ ok: false }, { status: failure });
       return Response.json({ ok: true, data: {
-      source: 'bitrix_accessibility', slots: availabilitySlots.filter(s => !payload.excludeStarts.includes(s.startAt)),
+      source: 'bitrix_accessibility', slots: availabilitySlots.filter(s => !payload.excludeStarts.includes(s.startAt))
+        // V1.3.0: Bitrix devuelve huecos de la duración pedida (RCH 45, PNNC 30).
+        .map(s => ({ ...s, endAt: new Date(Date.parse(s.startAt) + payload.durationMinutes * 60_000).toISOString() })),
       } });
     }
     if (url.endsWith('/appointments')) {
@@ -93,7 +95,7 @@ function fixture({ initial = {}, bookingError = null, invalidBooking = false,
       if (bookingError === 'network-once' && !failed) { failed = true; throw new Error('simulated lost response'); }
       return Response.json({ ok: true, data: { appointmentId: 'mock-booking', bitrixEventId: invalidBooking ? '' : '12345',
         ...(payload.bitrixDealId ? { crmSync: { dealId: payload.bitrixDealId, stageId: payload.bitrixStageId, status: stagePending ? 'pending' : 'completed' } } : {}),
-        status: 'confirmed', startAt: payload.startAt, endAt: new Date(Date.parse(payload.startAt) + 1_800_000).toISOString() } });
+        status: 'confirmed', startAt: payload.startAt, endAt: new Date(Date.parse(payload.startAt) + payload.durationMinutes * 60_000).toISOString() } });
     }
     if (url.endsWith('/appointments/retry-crm')) return Response.json({ ok: true, data: { results: [
       { appointmentId: payload.appointmentId, crmSync: { dealId: '777', stageId: 'C370:EXECUTING', status: 'completed' } },
@@ -248,12 +250,13 @@ test('pedir otros horarios en una confirmación no confirma automáticamente la 
 });
 
 test('la hora escrita con punto selecciona únicamente el horario ofrecido y pide confirmación',async()=>{
-  for(const answer of ['16.30','16:30','4.30 pm','4.30 p. m.','a las 16.30']){
-    const slot={startAt:'2026-11-05T21:30:00Z',endAt:'2026-11-05T22:00:00Z',advisorId:'advisor-one'};
+  // V1.3.0: con citas RCH de 45 minutos la última hora posible es 16:15.
+  for(const answer of ['16.15','16:15','4.15 pm','4.15 p. m.','a las 16.15']){
+    const slot={startAt:'2026-11-05T21:15:00Z',endAt:'2026-11-05T22:00:00Z',advisorId:'advisor-one'};
     const f=fixture({availabilitySlots:[slot]});
     await f.request('start');
     const result=await f.request('step',answer);
-    assert.match(result.message,/Elegiste/,answer);assert.match(result.message,/4:30 p/);
+    assert.match(result.message,/Elegiste/,answer);assert.match(result.message,/4:15 p/);
     assert.equal(f.bookings().length,0);
   }
 });
@@ -369,22 +372,22 @@ test('al entrar a agenda conserva la corrección real y no repite tiempos financ
 
 test('la agenda confirma solo un perfil aplicable y conserva el aviso final de la cita',async()=>{
   const f=fixture();
-  const start=await f.request('start');assert.match(start.message,/horarios disponibles/);assert.match(start.message,/30 minutos/);
+  const start=await f.request('start');assert.match(start.message,/horarios disponibles/);assert.match(start.message,/45 minutos/);
   const confirmation=await f.request('step','1');
   assert.match(confirmation.message,/^Elegiste el miércoles 4 de noviembre a las 9:00 a\. m\. \(hora de Colombia\)\. ¿Confirmamos tu asesoría\?/);
   for(const reply of [start,confirmation])assert.doesNotMatch(reply.message,/gratuita|PDF|titulares|extracto/);
   const result=await f.request('step','sí');
   assert.match(result.message,/^✅ Vale, Persona, quedó agendada tu cita el miércoles 4 de noviembre a las 9:00 a\. m\. \(hora de Colombia\) con un asesor\./);
-  assert.match(result.message,/virtual por Zoom de 30 minutos/);
+  assert.match(result.message,/virtual por Zoom de 45 minutos/);
   assert.match(result.message,/la asesoría inicial es gratuita/);
   assert.match(result.message,/Antes de la reunión el asesor te compartirá el enlace de Zoom\./);
   assert.match(result.message,/a nombre tuyo y de otra persona, es importante que también nos acompañe/);
-  assert.match(result.message,/Ay, Persona, casi se me olvida 🤦🏻‍♀️: es importante que tengas el extracto del crédito en PDF/);
-  assert.match(result.message,/Gracias por confiar en nosotros para reducir tu crédito hipotecario, estamos felices de poder \*Avanzar\* junto a ti ✨/);
-  assert.match(result.message,/escríbenos por este mismo chat/);
+  assert.match(result.message,/Vale Persona, casi se me olvida decirte 🤦🏻‍♀️, es importante que tengas el extracto del crédito en PDF/);
+  assert.doesNotMatch(result.message,/Gracias por confiar/);
+  assert.match(result.message,/Ten un buen día ☺️$/);
   // Un solo cierre, sin instrucciones contradictorias ni variables vacías.
   assert.doesNotMatch(result.message,/canal autorizado|No necesitas enviarlo|pendiente|undefined|null|\[|\{\{/);
-  assert.equal(result.message.match(/este mismo chat/g).length,1);
+  assert.equal(result.message.match(/casi se me olvida/g).length,1);
   // El flujo del 30/11 anuncia que el asesor comparte el enlace; el bot no publica ninguno.
   assert.doesNotMatch(result.message,/Tatiana|https?:\/\//);assert.equal(f.bookings().length,1);
 });
@@ -394,7 +397,7 @@ test('la confirmación final omite el nombre cuando no se conoce, sin dejar vari
   await prepareOptions(f);await f.request('step','1');
   const result=await f.request('step','sí');
   assert.match(result.message,/^✅ Vale, quedó agendada tu cita/);
-  assert.match(result.message,/\n\nAy, casi se me olvida/);
+  assert.match(result.message,/\n\nVale, casi se me olvida decirte 🤦🏻‍♀️, es importante que tengas el extracto del crédito en PDF/);assert.match(result.message,/Ten un buen día ☺️$/);
   assert.doesNotMatch(result.message,/pendiente|undefined|null|, !/);
 });
 
@@ -602,8 +605,8 @@ test('selection alone never reserves; explicit confirmation does; repeated reque
   const booked = await f.request('step', 'SÍ');
   assert.equal(booked.done, 'si');
   assert.match(booked.message, /quedó agendada/);
-  assert.match(booked.message, /30 minutos/);
-  assert.equal(f.bookings()[0].payload.durationMinutes, 30);
+  assert.match(booked.message, /45 minutos/);
+  assert.equal(f.bookings()[0].payload.durationMinutes, 45);
   assert.equal(f.fields.bitrix_evento_id, '12345');
   assert.equal(f.fields.bitrix_reserva_pendiente, 'no');
   await f.request('step', 'SÍ');
@@ -875,7 +878,7 @@ test('al aceptar la cita ofrece de una vez hasta ocho horarios reales en 12 hora
   assert.equal(state.step, 'choose');
   assert.ok(state.slots.length > 0 && state.slots.length <= 8);
   assert.ok(state.slots.every(s => Date.parse(s.startAt) <= START + 48 * 3_600_000));
-  assert.match(offer.message, /^🗓️ Estos son los horarios disponibles para tu asesoría virtual de 30 minutos \(hora de Colombia\):/);
+  assert.match(offer.message, /^Listo Persona, me gustaría que nos reuniéramos en una videollamada de 45 minutos para iniciar con tu proceso de RCH, te voy a compartir mi agenda.\n\n🗓️ Estos son los horarios disponibles \(hora de Colombia\):/);
   assert.match(offer.message, /\nMañana, miércoles 4 de noviembre\nEn la mañana:\n1\. 9:00 a\. m\.\n2\. 10:20 a\. m\.\nEn la tarde:\n3\. 1:00 p\. m\.\n4\. 2:20 p\. m\./);
   assert.match(offer.message, /\nJueves 5 de noviembre\nEn la mañana:\n5\. 10:00 a\. m\.\n6\. 11:20 a\. m\.\nEn la tarde:\n7\. 2:00 p\. m\.\n8\. 3:20 p\. m\./);
   assert.match(offer.message, /Si no puedes ninguno de estos días, puede ser la próxima semana: dime qué día te queda bien y te agendo\./);
@@ -888,7 +891,7 @@ test('las opciones de una franja quedan separadas al menos cuarenta minutos y nu
   const availabilitySlots = [];
   for (const day of ['04', '05']) for (let minutes = 8 * 60 + 30; minutes <= 16 * 60 + 30; minutes += 10) {
     const startAt = `2026-11-${day}T${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}:00-05:00`;
-    availabilitySlots.push({ startAt, endAt: new Date(Date.parse(startAt) + 1_800_000).toISOString(), advisorId: 'advisor-one' });
+    availabilitySlots.push({ startAt, endAt: new Date(Date.parse(startAt) + 2_700_000).toISOString(), advisorId: 'advisor-one' });
   }
   const f = fixture({ availabilitySlots });
   const slots = JSON.parse(Buffer.from((await f.request('start')).state.split('.')[0], 'base64url')).slots;
@@ -902,7 +905,7 @@ test('las opciones de una franja quedan separadas al menos cuarenta minutos y nu
 
 test('sin espacios en 48 horas ofrece los siguientes disponibles y lo dice', async () => {
   const later = [{ startAt: '2026-11-09T14:00:00Z' }, { startAt: '2026-11-09T19:00:00Z' }]
-    .map(slot => ({ ...slot, advisorId: 'advisor-one', endAt: new Date(Date.parse(slot.startAt) + 1_800_000).toISOString() }));
+    .map(slot => ({ ...slot, advisorId: 'advisor-one', endAt: new Date(Date.parse(slot.startAt) + 2_700_000).toISOString() }));
   const f = fixture({ availabilitySlots: later });
   const offer = await f.request('start');
   assert.match(offer.message, /No encontré espacios en las próximas 48 horas/);
@@ -1302,7 +1305,7 @@ test('contextual consent still waits for the current assistant reply and leaves 
 
 function localFreeSlot(time, advisorId = 'advisor-one') {
   const startAt = `2026-11-04T${time}:00-05:00`;
-  return { startAt, endAt: new Date(Date.parse(startAt) + 1_800_000).toISOString(), advisorId };
+  return { startAt, endAt: new Date(Date.parse(startAt) + 2_700_000).toISOString(), advisorId };
 }
 
 test('la agenda reparte las opciones entre el inicio, la mitad y el final de la franja libre', async () => {
@@ -1328,8 +1331,8 @@ test('legacy: la franja elegida reparte las horas entre el inicio, la mitad y el
   await f.request('step', 'en la mañana');
   const response = await f.request('step', '1');
   const slots = JSON.parse(Buffer.from(response.state.split('.')[0], 'base64url')).slots;
-  assert.deepEqual(slots.map(slot => slot.startAt), ['08:30', '10:00', '11:30'].map(time => localFreeSlot(time).startAt));
-  assert.match(response.message, /1\. 8:30 a\. m\.\n2\. 10:00 a\. m\.\n3\. 11:30 a\. m\./);
+  assert.deepEqual(slots.map(slot => slot.startAt), ['08:30', '09:50', '11:10'].map(time => localFreeSlot(time).startAt));
+  assert.match(response.message, /1\. 8:30 a\. m\.\n2\. 9:50 a\. m\.\n3\. 11:10 a\. m\./);
   assert.equal(f.bookings().length, 0);
 });
 
@@ -1364,11 +1367,11 @@ test('una opción antigua de diez minutos exige horarios y confirmación nuevos'
     const payload=Buffer.from(JSON.stringify(state)).toString('base64url');
     f.fields.bitrix_agenda_estado=payload+'.'+createHmac('sha256',SECRET).update(payload).digest('base64url');
     const refreshed=await f.request('step',step==='confirm'?'sí':'1');
-    assert.match(refreshed.message,/30 minutos/);assert.equal(f.bookings().length,0);
+    assert.match(refreshed.message,/45 minutos/);assert.equal(f.bookings().length,0);
     const current=JSON.parse(Buffer.from(refreshed.state.split('.')[0],'base64url'));
-    assert.ok(current.slots.every(s=>Date.parse(s.endAt)-Date.parse(s.startAt)===1_800_000));
+    assert.ok(current.slots.every(s=>Date.parse(s.endAt)-Date.parse(s.startAt)===2_700_000));
     await f.request('step','1');assert.equal(f.bookings().length,0);
-    assert.match((await f.request('step','sí')).message,/virtual por Zoom de 30 minutos/);
+    assert.match((await f.request('step','sí')).message,/virtual por Zoom de 45 minutos/);
   }
 });
 
@@ -1496,7 +1499,7 @@ test('V1.1.0: sin el anuncio de agenda, el sí a la cuota no abre la agenda por 
 const NEXT_WEEK_SLOTS = [...SLOTS, ...[
   { startAt: '2026-11-10T14:00:00Z', advisorId: 'advisor-one' },
   { startAt: '2026-11-10T19:00:00Z', advisorId: 'advisor-two' },
-].map(slot => ({ ...slot, endAt: new Date(Date.parse(slot.startAt) + 1_800_000).toISOString() }))];
+].map(slot => ({ ...slot, endAt: new Date(Date.parse(slot.startAt) + 2_700_000).toISOString() }))];
 
 test('V1.1.0: la oferta invita a pedir un día de la próxima semana y consulta sus horarios reales', async () => {
   const f = fixture({ availabilitySlots: NEXT_WEEK_SLOTS });

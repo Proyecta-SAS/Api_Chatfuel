@@ -1,3 +1,8 @@
+## V1.3.0 — 11/12/2026
+- RCH con los textos de Mercadeo: invitación «Listo [nombre], me gustaría que nos reuniéramos en una videollamada de 45 minutos…», viabilidad del 90% antes de la cuota, «Genial, ya casi terminamos ¿a cuántos años sacaste el crédito?» y confirmación «Vale [nombre], casi se me olvida decirte 🤦🏻‍♀️…».
+- Citas RCH de 45 minutos (PNNC sigue en 30); el servicio de agenda acepta ambas duraciones.
+- Los horarios siguen en 12 horas (9:00 a. m., 2:30 p. m.).
+
 ## V1.2.13 — 10/12/2026
 - Línea de servicio: un «1» o «2» solo elige servicio cuando responde a la plantilla o al menú «¿Te interesa 1️⃣ … o 2️⃣ …?». El «2» con el que el cliente elige un horario ya no lo pasa a insolvencia ni le pregunta por sus deudas (caso 8275 del 06/12).
 - Salud: el error de sincronización de descartes muestra su código real (por ejemplo `REJECTION_SYNC_FAILED:INVALID_BITRIX_DEAL`) para poder corregirlo.

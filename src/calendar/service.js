@@ -6,7 +6,9 @@ import { calculateAdvisorDateSlots } from './appointmentAdvisorAvailability.js';
 import { requireBitrixEventId } from './appointmentBooking.js';
 import { confirmedCalendarOwner } from './confirmedEvent.js';
 import { DEAL_SUMMARY_FIELD, timelineSummary, bitrixSummaryText, withAppointmentSummary, PROFILE_FEEDBACK_VERSION, commentFingerprintText } from './profileSummary.js';
-import { APPOINTMENT_DURATION_MINUTES } from './policy.js';
+import { APPOINTMENT_DURATION_MINUTES, RCH_APPOINTMENT_DURATION_MINUTES } from './policy.js';
+// V1.3.0: PNNC reserva 30 minutos y RCH 45.
+const ALLOWED_DURATIONS = new Set([APPOINTMENT_DURATION_MINUTES, RCH_APPOINTMENT_DURATION_MINUTES]);
 import { evaluateEligibility } from './eligibility.js';
 import { synchronizeRejection, REJECTION_CATEGORIES, REJECTION_ROUTES } from './rejection.js';
 const REJECTION_ROUTES_VERSION = 'v1.2.4';
@@ -251,7 +253,7 @@ export function createSchedulingService({ database, bitrix, calendar = bitrix, a
     const days = (Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86400000;
     if (!sqlDate(from) || !sqlDate(to) || days < 0 || days > 60 || from < dateOf(now())) fail('INVALID_PERIOD');
     if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(fromTime) || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(toTime)
-      || fromTime < '08:30' || toTime > '17:00' || fromTime >= toTime || durationMinutes !== APPOINTMENT_DURATION_MINUTES
+      || fromTime < '08:30' || toTime > '17:00' || fromTime >= toTime || !ALLOWED_DURATIONS.has(durationMinutes)
       || !Number.isInteger(quantity) || quantity < 1 || quantity > 10) fail('INVALID_HOURS');
     const busy = await calendars(from, to);
     const excluded = new Set((Array.isArray(body.excludeStarts) ? body.excludeStarts : []).slice(0, 500).map(Date.parse));
@@ -357,7 +359,7 @@ export function createSchedulingService({ database, bitrix, calendar = bitrix, a
       }
       // Existing reservations retain their exact stored interval; only new
       // reservations must use the current duration.
-      if (duration !== APPOINTMENT_DURATION_MINUTES) fail('INVALID_START');
+      if (!ALLOWED_DURATIONS.has(duration)) fail('INVALID_START');
       if (body.resumeOnly) fail('LEGACY_BOOKING_REVIEW_REQUIRED');
       if(isHoliday(parsed.date))fail('SLOT_UNAVAILABLE');
       if (start <= now() || !sqlDate(parsed.date) || ['sabado','domingo'].includes(weekdayForDate(parsed.date))

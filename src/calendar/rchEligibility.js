@@ -77,14 +77,11 @@ export function eligibilityMessage(result) {
   };
   if (result.status === 'NO_APLICA') return declines[result.reason];
   if (result.reason === 'INCONSISTENT_TERM') return 'Quiero verificar los tiempos para no darte una orientación equivocada 😊. ¿A cuántos años sacaste originalmente tu crédito y cuánto tiempo llevas pagando?';
-  const bothTerms = result.missing.includes('rch_plazo_inicial') && result.missing.includes('rch_tiempo_pagando');
   return ({
     rch_banco:'¡Súper! ¿Con qué banco tienes tu crédito hipotecario o leasing habitacional?',
     rch_reportes_negativos:'¿Tienes reportes negativos en centrales de riesgo?',
-    rch_puede_aumentar_cuota:'El paso a seguir es validar si puedes aumentar mínimamente tu cuota mensual. ¿Te es posible? 🤝',
-    rch_plazo_inicial:bothTerms
-      ? 'Ya para terminar, ¿a cuántos años sacaste el crédito y cuántos años llevas pagando? Por ejemplo: 20 años y llevo 5 pagando.'
-      : '¿A cuántos años sacaste originalmente tu crédito? Por ejemplo: 15, 20 o 30 años.',
+    rch_puede_aumentar_cuota:'Te cuento, tenemos una viabilidad del 90% para iniciar con tu proceso de RCH 🥹🥳\n\nEl paso a seguir es validar si puedes aumentar mínimamente tu cuota mensual? 🤝',
+    rch_plazo_inicial:'Genial, ya casi terminamos ¿a cuántos años sacaste el crédito?',
     rch_tiempo_pagando:'¿Cuánto tiempo llevas pagando tu crédito? Puedes indicarlo en años o meses.',
     obligacion_vivienda_activa:'¿Confirmas que actualmente tienes un crédito hipotecario o leasing habitacional activo?',
   })[result.missing[0]] || 'Necesitamos aclarar los datos de tu crédito antes de consultar la agenda.';

@@ -57,12 +57,11 @@ test('V1.1.0: tras reportes pregunta plazo y tiempo juntos y deja la cuota para 
   const base = {rch_banco:'Bancolombia',rch_reportes_negativos:'no'};
   const terms = evaluateRchEligibility(base);
   assert.deepEqual(terms.missing.slice(0,3),['rch_plazo_inicial','rch_tiempo_pagando','rch_puede_aumentar_cuota']);
-  assert.match(eligibilityMessage(terms),/a cuántos años sacaste el crédito y cuántos años llevas pagando/);
+  assert.equal(eligibilityMessage(terms),'Genial, ya casi terminamos ¿a cuántos años sacaste el crédito?');
   assert.match(eligibilityMessage(evaluateRchEligibility({...base,rch_plazo_inicial:'20 años'})),/Cuánto tiempo llevas pagando/);
   const capacity = evaluateRchEligibility({...base,rch_plazo_inicial:'20 años',rch_tiempo_pagando:'5 años'});
   assert.equal(capacity.missing[0],'rch_puede_aumentar_cuota');
-  assert.match(eligibilityMessage(capacity),/^El paso a seguir es validar si puedes aumentar mínimamente tu cuota mensual/);
-  assert.doesNotMatch(eligibilityMessage(capacity),/90 ?%|viabilidad/);
+  assert.match(eligibilityMessage(capacity),/^Te cuento, tenemos una viabilidad del 90% para iniciar con tu proceso de RCH 🥹🥳\n\nEl paso a seguir es validar si puedes aumentar mínimamente tu cuota mensual/);
   assert.match(eligibilityMessage(evaluateRchEligibility({})),/Con qué banco tienes tu crédito hipotecario o leasing habitacional/);
 });
 
