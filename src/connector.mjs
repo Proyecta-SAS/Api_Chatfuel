@@ -1,18 +1,17 @@
 import { createHmac, timingSafeEqual, createHash } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { FEEDBACK_HEADINGS, PROFILE_FEEDBACK_VERSION } from './calendar/profileSummary.js';
-import { APPOINTMENT_DURATION_MINUTES, APPOINTMENT_PREPARATION_REMINDER, RCH_APPOINTMENT_DURATION_MINUTES } from './calendar/policy.js';
+import { APPOINTMENT_DURATION_MINUTES, APPOINTMENT_PREPARATION_REMINDER, RCH_APPOINTMENT_DURATION_MINUTES, MEETING_DURATION_MINUTES, durationLabel } from './calendar/policy.js';
 import { evaluateRchEligibility, RCH_QUESTION_FIELDS, RCH_POLICY_VERSION } from './calendar/rchEligibility.js';
 import { evaluateEligibility, eligibilityMessage, isPnnc, templateLine } from './calendar/eligibility.js';
 import { PNNC_QUESTION_FIELDS, PNNC_POLICY_VERSION } from './calendar/pnncEligibility.js';
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.3.0';
-// Línea de la solicitud en curso: RCH usa citas de 45 minutos y PNNC de 30.
+export const RELEASE_VERSION = '1.3.1';
+// Línea de la solicitud en curso (V1.3.1: ambas líneas usan citas de 1 hora).
 const bookingLine = new AsyncLocalStorage();
-const lineMinutes = () => bookingLine.getStore()?.pnnc === false
-  ? RCH_APPOINTMENT_DURATION_MINUTES : APPOINTMENT_DURATION_MINUTES;
+const lineMinutes = () => MEETING_DURATION_MINUTES;
 const lineName = () => bookingLine.getStore()?.name || '';
 const NATURAL_BOOKING_REPLY_WAIT_MS = 10_000;
 // A full contact scan can take several minutes; an accepted invitation must
@@ -683,7 +682,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
   }
   function askPeriod(contactId, clientCode, { date, intro = '' } = {}) {
     return reply(contactId, { step: 'period', clientCode, ...(date ? { date } : {}) },
-      `${intro ? intro + '\n\n' : `Con gusto coordinamos tu cita de asesoría virtual de ${lineMinutes()} minutos por Zoom con un asesor 🗓️. Es una reunión a la que debes conectarte en el horario elegido.\n\n`}${date ? `Para el ${dayLabel(date)}, ¿prefieres` : '¿Prefieres'} tu cita en la mañana o en la tarde?`);
+      `${intro ? intro + '\n\n' : `Con gusto coordinamos tu cita de asesoría virtual de ${durationLabel(lineMinutes())} por Zoom con un asesor 🗓️. Es una reunión a la que debes conectarte en el horario elegido.\n\n`}${date ? `Para el ${dayLabel(date)}, ¿prefieres` : '¿Prefieres'} tu cita en la mañana o en la tarde?`);
   }
   // Una sola lista en texto: por día y, dentro de cada día, mañana y tarde.
   // La numeración es continua para que el cliente responda con un número.
@@ -738,15 +737,15 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
       excludedStarts: [...new Set([...excluded, ...selected.map(slot => slot.startAt)])],
       rangeEnd: new Date(endMs).toISOString(), futureSearch: future };
     const intro = future
-      ? `${leadIn ? `${leadIn}\n\n` : ''}${after48Hours ? 'Estos son otros horarios disponibles' : 'No encontré espacios en las próximas 48 horas. Estos son los siguientes horarios disponibles'} para tu asesoría virtual de ${lineMinutes()} minutos (hora de Colombia):`
-      : `${leadIn ? `${leadIn}\n\n` : ''}${bookingLine.getStore()?.pnnc === false ? `${rchInvitation()}\n\n🗓️ Estos son los horarios disponibles (hora de Colombia):` : `🗓️ Estos son los horarios disponibles para tu asesoría virtual de ${lineMinutes()} minutos (hora de Colombia):`}`;
+      ? `${leadIn ? `${leadIn}\n\n` : ''}${after48Hours ? 'Estos son otros horarios disponibles' : 'No encontré espacios en las próximas 48 horas. Estos son los siguientes horarios disponibles'} para tu asesoría virtual de ${durationLabel(lineMinutes())} (hora de Colombia):`
+      : `${leadIn ? `${leadIn}\n\n` : ''}${bookingLine.getStore()?.pnnc === false ? `${rchInvitation()}\n\n🗓️ Estos son los horarios disponibles (hora de Colombia):` : `🗓️ Estos son los horarios disponibles para tu asesoría virtual de ${durationLabel(lineMinutes())} (hora de Colombia):`}`;
     return reply(contactId, context, optionsMessage(selected, intro));
   }
   // V1.3.0: invitación de la presentación de Mercadeo para RCH.
   function rchInvitation() {
     const first = profileText(lineName())?.split(' ')[0];
     const name = first ? ` ${first[0].toUpperCase()}${first.slice(1).toLowerCase()}` : '';
-    return `Listo${name}, me gustaría que nos reuniéramos en una videollamada de ${lineMinutes()} minutos para iniciar con tu proceso de RCH, te voy a compartir mi agenda.`;
+    return `Listo${name}, me gustaría que nos reuniéramos en una videollamada de ${durationLabel(lineMinutes())} para iniciar con tu proceso de RCH, te voy a compartir mi agenda.`;
   }
   // Confirmación única en el mismo chat: sin variables vacías ni instrucciones
   // contradictorias sobre el extracto, y sin prometer el envío de un enlace.
@@ -754,11 +753,11 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
     const first = profileText(name)?.split(' ')[0];
     const who = first ? `, ${first[0].toUpperCase()}${first.slice(1).toLowerCase()}` : '';
     if (pnnc) return `📅 ¡Listo${who}! Tu asesoría quedó agendada para el ${slotText(slot)} (hora de Colombia) con un especialista.\n\n`
-      + `Es una reunión virtual por Zoom de ${durationMinutes} minutos, sin costo y 100% confidencial. Antes de la reunión el asesor te compartirá el enlace de Zoom.\n\n`
+      + `Es una reunión virtual por Zoom de ${durationLabel(durationMinutes)}, sin costo y 100% confidencial. Antes de la reunión el asesor te compartirá el enlace de Zoom.\n\n`
       + `${PNNC_PREPARATION_REMINDER}\n\n`
       + 'Si necesitas cambiar la cita, escríbenos por este mismo chat.';
     return `✅ Vale${who}, quedó agendada tu cita el ${slotText(slot)} (hora de Colombia) con un asesor.\n\n`
-      + `Es una reunión virtual por Zoom de ${durationMinutes} minutos y la asesoría inicial es gratuita. Antes de la reunión el asesor te compartirá el enlace de Zoom. Si el crédito está a nombre tuyo y de otra persona, es importante que también nos acompañe.\n\n`
+      + `Es una reunión virtual por Zoom de ${durationLabel(durationMinutes)} y la asesoría inicial es gratuita. Antes de la reunión el asesor te compartirá el enlace de Zoom. Si el crédito está a nombre tuyo y de otra persona, es importante que también nos acompañe.\n\n`
       + `Vale${who.replace(',', '')}, casi se me olvida decirte 🤦🏻‍♀️, es importante que tengas el extracto del crédito en PDF, para el día de la cita, igual, yo te lo recuerdo unas horas antes. Ten un buen día ☺️`;
   }
   // Tras tres respuestas no reconocidas no se repite la misma pregunta: pasa a un asesor.
@@ -785,7 +784,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
       excludedStarts: [...new Set([...excluded, ...slots.map(slot => slot.startAt)])] };
     if (!slots.length) return reply(contactId, context, 'No encontré otros horarios libres en ese día y franja. ¿Prefieres otro día u otra franja?');
     return reply(contactId, context,
-      `🕒 Estos son los horarios libres para tu cita de asesoría virtual de ${lineMinutes()} minutos por Zoom el ${dayLabel(date)} (hora de Colombia):\n\n${slots.map((slot, index) => `${index + 1}. ${hour12(slot.startAt)}`).join('\n')}\n\n¿En cuál puedes conectarte? Puedes decir el horario, «la primera» o el número. También podemos revisar otro día u otra franja.`);
+      `🕒 Estos son los horarios libres para tu cita de asesoría virtual de ${durationLabel(lineMinutes())} por Zoom el ${dayLabel(date)} (hora de Colombia):\n\n${slots.map((slot, index) => `${index + 1}. ${hour12(slot.startAt)}`).join('\n')}\n\n¿En cuál puedes conectarte? Puedes decir el horario, «la primera» o el número. También podemos revisar otro día u otra franja.`);
   }
   async function options(contactId, clientCode, excluded = [], context = {}) {
     if (context.date) return offerTimes(contactId, { ...context, clientCode }, context.date, excluded);
@@ -1551,7 +1550,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
     if(snapshot.appointment)return {message:'Ya hay una cita o una reserva en proceso. El equipo puede ayudarte a revisar su estado por este chat.',human:'si',done:'si'};
     const result=evaluateEligibility(snapshot.fields);
     const message=result.status==='APLICA'
-      ? `Con gusto retomamos. ¿Te gustaría agendar una asesoría virtual de ${isPnnc(snapshot.fields)?APPOINTMENT_DURATION_MINUTES:RCH_APPOINTMENT_DURATION_MINUTES} minutos por Zoom con un ${isPnnc(snapshot.fields)?'especialista':'asesor'}?`
+      ? `Con gusto retomamos. ¿Te gustaría agendar una asesoría virtual de ${durationLabel(MEETING_DURATION_MINUTES)} por Zoom con un ${isPnnc(snapshot.fields)?'especialista':'asesor'}?`
       : eligibilityMessage(result);
     // The quick reply is a continuation request. No financial attributes, booking
     // state, reservations or CRM stage are written here.

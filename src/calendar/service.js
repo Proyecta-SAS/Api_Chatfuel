@@ -6,9 +6,9 @@ import { calculateAdvisorDateSlots } from './appointmentAdvisorAvailability.js';
 import { requireBitrixEventId } from './appointmentBooking.js';
 import { confirmedCalendarOwner } from './confirmedEvent.js';
 import { DEAL_SUMMARY_FIELD, timelineSummary, bitrixSummaryText, withAppointmentSummary, PROFILE_FEEDBACK_VERSION, commentFingerprintText } from './profileSummary.js';
-import { APPOINTMENT_DURATION_MINUTES, RCH_APPOINTMENT_DURATION_MINUTES } from './policy.js';
-// V1.3.0: PNNC reserva 30 minutos y RCH 45.
-const ALLOWED_DURATIONS = new Set([APPOINTMENT_DURATION_MINUTES, RCH_APPOINTMENT_DURATION_MINUTES]);
+import { APPOINTMENT_DURATION_MINUTES, MEETING_DURATION_MINUTES, RCH_APPOINTMENT_DURATION_MINUTES } from './policy.js';
+// V1.3.1: todas las citas son de 1 hora (antes PNNC 30 y RCH 45).
+const ALLOWED_DURATIONS = new Set([APPOINTMENT_DURATION_MINUTES, RCH_APPOINTMENT_DURATION_MINUTES, MEETING_DURATION_MINUTES]);
 import { evaluateEligibility } from './eligibility.js';
 import { synchronizeRejection, REJECTION_CATEGORIES, REJECTION_ROUTES } from './rejection.js';
 const REJECTION_ROUTES_VERSION = 'v1.2.4';

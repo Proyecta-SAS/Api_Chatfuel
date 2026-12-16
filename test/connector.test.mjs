@@ -250,13 +250,13 @@ test('pedir otros horarios en una confirmación no confirma automáticamente la 
 });
 
 test('la hora escrita con punto selecciona únicamente el horario ofrecido y pide confirmación',async()=>{
-  // V1.3.0: con citas RCH de 45 minutos la última hora posible es 16:15.
-  for(const answer of ['16.15','16:15','4.15 pm','4.15 p. m.','a las 16.15']){
-    const slot={startAt:'2026-11-05T21:15:00Z',endAt:'2026-11-05T22:00:00Z',advisorId:'advisor-one'};
+  // V1.3.1: con citas de 1 hora la última hora posible es 16:00.
+  for(const answer of ['16.00','16:00','4.00 pm','4.00 p. m.','a las 16.00']){
+    const slot={startAt:'2026-11-05T21:00:00Z',endAt:'2026-11-05T22:00:00Z',advisorId:'advisor-one'};
     const f=fixture({availabilitySlots:[slot]});
     await f.request('start');
     const result=await f.request('step',answer);
-    assert.match(result.message,/Elegiste/,answer);assert.match(result.message,/4:15 p/);
+    assert.match(result.message,/Elegiste/,answer);assert.match(result.message,/4:00 p/);
     assert.equal(f.bookings().length,0);
   }
 });
@@ -372,13 +372,13 @@ test('al entrar a agenda conserva la corrección real y no repite tiempos financ
 
 test('la agenda confirma solo un perfil aplicable y conserva el aviso final de la cita',async()=>{
   const f=fixture();
-  const start=await f.request('start');assert.match(start.message,/horarios disponibles/);assert.match(start.message,/45 minutos/);
+  const start=await f.request('start');assert.match(start.message,/horarios disponibles/);assert.match(start.message,/1 hora/);
   const confirmation=await f.request('step','1');
   assert.match(confirmation.message,/^Elegiste el miércoles 4 de noviembre a las 9:00 a\. m\. \(hora de Colombia\)\. ¿Confirmamos tu asesoría\?/);
   for(const reply of [start,confirmation])assert.doesNotMatch(reply.message,/gratuita|PDF|titulares|extracto/);
   const result=await f.request('step','sí');
   assert.match(result.message,/^✅ Vale, Persona, quedó agendada tu cita el miércoles 4 de noviembre a las 9:00 a\. m\. \(hora de Colombia\) con un asesor\./);
-  assert.match(result.message,/virtual por Zoom de 45 minutos/);
+  assert.match(result.message,/virtual por Zoom de 1 hora/);
   assert.match(result.message,/la asesoría inicial es gratuita/);
   assert.match(result.message,/Antes de la reunión el asesor te compartirá el enlace de Zoom\./);
   assert.match(result.message,/a nombre tuyo y de otra persona, es importante que también nos acompañe/);
@@ -605,8 +605,8 @@ test('selection alone never reserves; explicit confirmation does; repeated reque
   const booked = await f.request('step', 'SÍ');
   assert.equal(booked.done, 'si');
   assert.match(booked.message, /quedó agendada/);
-  assert.match(booked.message, /45 minutos/);
-  assert.equal(f.bookings()[0].payload.durationMinutes, 45);
+  assert.match(booked.message, /1 hora/);
+  assert.equal(f.bookings()[0].payload.durationMinutes, 60);
   assert.equal(f.fields.bitrix_evento_id, '12345');
   assert.equal(f.fields.bitrix_reserva_pendiente, 'no');
   await f.request('step', 'SÍ');
@@ -878,7 +878,7 @@ test('al aceptar la cita ofrece de una vez hasta ocho horarios reales en 12 hora
   assert.equal(state.step, 'choose');
   assert.ok(state.slots.length > 0 && state.slots.length <= 8);
   assert.ok(state.slots.every(s => Date.parse(s.startAt) <= START + 48 * 3_600_000));
-  assert.match(offer.message, /^Listo Persona, me gustaría que nos reuniéramos en una videollamada de 45 minutos para iniciar con tu proceso de RCH, te voy a compartir mi agenda.\n\n🗓️ Estos son los horarios disponibles \(hora de Colombia\):/);
+  assert.match(offer.message, /^Listo Persona, me gustaría que nos reuniéramos en una videollamada de 1 hora para iniciar con tu proceso de RCH, te voy a compartir mi agenda.\n\n🗓️ Estos son los horarios disponibles \(hora de Colombia\):/);
   assert.match(offer.message, /\nMañana, miércoles 4 de noviembre\nEn la mañana:\n1\. 9:00 a\. m\.\n2\. 10:20 a\. m\.\nEn la tarde:\n3\. 1:00 p\. m\.\n4\. 2:20 p\. m\./);
   assert.match(offer.message, /\nJueves 5 de noviembre\nEn la mañana:\n5\. 10:00 a\. m\.\n6\. 11:20 a\. m\.\nEn la tarde:\n7\. 2:00 p\. m\.\n8\. 3:20 p\. m\./);
   assert.match(offer.message, /Si no puedes ninguno de estos días, puede ser la próxima semana: dime qué día te queda bien y te agendo\./);
@@ -1331,8 +1331,9 @@ test('legacy: la franja elegida reparte las horas entre el inicio, la mitad y el
   await f.request('step', 'en la mañana');
   const response = await f.request('step', '1');
   const slots = JSON.parse(Buffer.from(response.state.split('.')[0], 'base64url')).slots;
-  assert.deepEqual(slots.map(slot => slot.startAt), ['08:30', '09:50', '11:10'].map(time => localFreeSlot(time).startAt));
-  assert.match(response.message, /1\. 8:30 a\. m\.\n2\. 9:50 a\. m\.\n3\. 11:10 a\. m\./);
+  // V1.3.1: con citas de 1 hora la última hora de la mañana es 11:00.
+  assert.deepEqual(slots.map(slot => slot.startAt), ['08:30', '09:40', '11:00'].map(time => localFreeSlot(time).startAt));
+  assert.match(response.message, /1\. 8:30 a\. m\.\n2\. 9:40 a\. m\.\n3\. 11:00 a\. m\./);
   assert.equal(f.bookings().length, 0);
 });
 
@@ -1367,11 +1368,11 @@ test('una opción antigua de diez minutos exige horarios y confirmación nuevos'
     const payload=Buffer.from(JSON.stringify(state)).toString('base64url');
     f.fields.bitrix_agenda_estado=payload+'.'+createHmac('sha256',SECRET).update(payload).digest('base64url');
     const refreshed=await f.request('step',step==='confirm'?'sí':'1');
-    assert.match(refreshed.message,/45 minutos/);assert.equal(f.bookings().length,0);
+    assert.match(refreshed.message,/1 hora/);assert.equal(f.bookings().length,0);
     const current=JSON.parse(Buffer.from(refreshed.state.split('.')[0],'base64url'));
-    assert.ok(current.slots.every(s=>Date.parse(s.endAt)-Date.parse(s.startAt)===2_700_000));
+    assert.ok(current.slots.every(s=>Date.parse(s.endAt)-Date.parse(s.startAt)===3_600_000));
     await f.request('step','1');assert.equal(f.bookings().length,0);
-    assert.match((await f.request('step','sí')).message,/virtual por Zoom de 45 minutos/);
+    assert.match((await f.request('step','sí')).message,/virtual por Zoom de 1 hora/);
   }
 });
 
@@ -1583,7 +1584,7 @@ test('V1.2.0: insolvencia agenda con su ficha y su confirmación, sin marcarla c
   await f.request('step','1');
   const result=await f.request('step','sí');
   assert.match(result.message,/^📅 ¡Listo, Persona! Tu asesoría quedó agendada para el miércoles 4 de noviembre a las 9:00 a\. m\./);
-  assert.match(result.message,/Zoom de 30 minutos, sin costo y 100% confidencial/);
+  assert.match(result.message,/Zoom de 1 hora, sin costo y 100% confidencial/);
   assert.match(result.message,/valor de tus deudas/);
   assert.doesNotMatch(result.message,/extracto|crédito hipotecario|titulares/);
   assert.equal(f.bookings().length,1);
