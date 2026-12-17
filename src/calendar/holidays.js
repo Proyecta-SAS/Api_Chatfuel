@@ -21,8 +21,10 @@ export function colombianHolidays(year) {
   cache.set(year,holidays);
   return new Set(holidays);
 }
+// V1.3.2: días sin agenda por fin de año (no todos son festivos, pero no se atiende).
+export const NO_BOOKING_DAYS = new Set(['2026-12-24','2026-12-25','2026-12-26','2026-12-27','2026-12-31','2027-01-01','2027-01-02','2027-01-03']);
 export function isHoliday(date, additional=[]) {
-  return colombianHolidays(Number(date.slice(0,4))).has(date)
+  return colombianHolidays(Number(date.slice(0,4))).has(date) || NO_BOOKING_DAYS.has(date)
     || additional.includes(date) || additional.includes(`${date.slice(8,10)}.${date.slice(5,7)}`);
 }
 export function bitrixHolidays(settings) {

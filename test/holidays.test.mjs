@@ -24,3 +24,8 @@ test('additional company closures are honored; invalid settings fail closed',()=
  assert.equal(isHoliday('2026-11-17',closed),true);
  for(const settings of [null,{}, {year_holidays:'31.02'},{year_holidays:'LUNES'}])assert.throws(()=>bitrixHolidays(settings));
 });
+
+test('V1.3.2: no se agenda del 24 al 27 de diciembre ni del 31 al 3 de enero',()=>{
+ for(const date of ['2026-12-24','2026-12-25','2026-12-26','2026-12-27','2026-12-31','2027-01-01','2027-01-02','2027-01-03'])assert.equal(isHoliday(date),true,date);
+ for(const date of ['2026-12-23','2026-12-28','2026-12-29','2026-12-30','2027-01-04','2027-01-05'])assert.equal(isHoliday(date),false,date);
+});

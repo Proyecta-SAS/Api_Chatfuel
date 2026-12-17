@@ -8,7 +8,7 @@ import { PNNC_QUESTION_FIELDS, PNNC_POLICY_VERSION } from './calendar/pnncEligib
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.3.1';
+export const RELEASE_VERSION = '1.3.2';
 // Línea de la solicitud en curso (V1.3.1: ambas líneas usan citas de 1 hora).
 const bookingLine = new AsyncLocalStorage();
 const lineMinutes = () => MEETING_DURATION_MINUTES;
