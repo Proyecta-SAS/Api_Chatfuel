@@ -1741,3 +1741,35 @@ test('V1.2.11: «No sé» a los reportes abre los horarios y queda para el aseso
   assert.equal(f.bookings().length, 0);
   assert.match(profileComment({ ...f.fields }), /el cliente no está seguro/);
 });
+
+test('V1.3.3: día y hora de una opción ofrecida la eligen (casos Ramón y Yaneth)', async () => {
+  for (const answer of ['Miércoles 4 a las 9:00am', 'Miercoles a las 9', 'Miércoles 4 Dr noviembre  a las 9:00a.m', 'Miércoles 4 \n1', 'miercoles 4 de noviembre a las 9: 00 am']) {
+    const f = fixture();
+    const offer = await prepareOptions(f);
+    assert.match(offer.message, /1\. 9:00 a\. m\./);
+    const picked = await f.request('step', answer);
+    assert.match(picked.message, /^Elegiste el miércoles 4 de noviembre a las 9:00 a\. m\./, answer);
+    assert.equal(f.bookings().length, 0);
+  }
+});
+
+test('V1.3.3: el día pedido no está en la lista: nunca elige la misma hora de otro día', async () => {
+  const f = fixture({ availabilitySlots: NEXT_WEEK_SLOTS });
+  await prepareOptions(f);
+  const reply = await f.request('step', 'martes 10 a las 9:00 am');
+  assert.doesNotMatch(reply.message, /^Elegiste el miércoles/);
+  assert.match(reply.message, /martes,? 10 de noviembre/);
+  assert.equal(f.bookings().length, 0);
+});
+
+test('V1.3.3: un día sin cupos conserva la lista y luego se puede elegir', async () => {
+  const f = fixture({ availabilitySlots: NEXT_WEEK_SLOTS });
+  await prepareOptions(f);
+  const before = stateOf(f).slots;
+  const empty = await f.request('step', 'el jueves 12 de noviembre');
+  assert.match(empty.message, /No encontré otros horarios libres en ese día[\s\S]*1\. 9:00 a\. m\./);
+  assert.deepEqual(stateOf(f).slots, before);
+  const picked = await f.request('step', '1');
+  assert.match(picked.message, /^Elegiste el .* a las 9:00 a\. m\./);
+  assert.equal(f.bookings().length, 0);
+});

@@ -8,7 +8,7 @@ import { PNNC_QUESTION_FIELDS, PNNC_POLICY_VERSION } from './calendar/pnncEligib
 import { reconcileQuestionnaireTimes, conversationScopeClosed } from './calendar/confirmedAnswers.js';
 import { explicitOptOut } from './followups/activity.js';
 
-export const RELEASE_VERSION = '1.3.2';
+export const RELEASE_VERSION = '1.3.3';
 // Línea de la solicitud en curso (V1.3.1: ambas líneas usan citas de 1 hora).
 const bookingLine = new AsyncLocalStorage();
 const lineMinutes = () => MEETING_DURATION_MINUTES;
@@ -463,9 +463,24 @@ function selectedDay(value, days, now) {
   });
   return matches.length === 1 ? matches[0] : null;
 }
+// V1.3.3 (caso Ramón): «Lunes 21 \n1», el día y además el número de la opción.
+// Solo vale si esa opción es de ese mismo día.
+function dayAndOption(value, slots, now) {
+  const match = String(value ?? '').trim().match(/^([\s\S]*\S)[\s,;:-]+(?:opci[oó]n\s+)?([1-8])[.!]*$/i);
+  if (!match) return null;
+  const days = [...new Set(slots.map(item => dateAt(item.startAt)))];
+  // «Jueves 5» es la fecha, no la opción 5.
+  if (selectedDay(value, days, now)) return null;
+  const slot = slots[Number(match[2]) - 1];
+  const day = slot && selectedDay(match[1], days, now);
+  return day && dateAt(slot.startAt) === day ? Number(match[2]) - 1 : null;
+}
 function naturalSlotSelection(value, slots, now) {
   // «9,00 a, m»: coma como separador de minutos y en a. m./p. m.
   const text = normalize(value).replace(/\b([01]?\d|2[0-3]),([0-5]\d)\b/g, '$1:$2')
+    // V1.3.3 (caso Yaneth): «1:30p.m», pegado a la hora, y «3: 45pm».
+    .replace(/(\d)\s*([ap])\s*[.,]\s*m\b[.,]?/g, '$1 $2m')
+    .replace(/\b([01]?\d|2[0-3])\s*:\s+([0-5]\d)\b/g, '$1:$2')
     .replace(/\bp\s*[.,]\s*m\b[.,]?/g, 'pm')
     .replace(/\ba\s*[.,]\s*m\b[.,]?/g, 'am')
     // V1.2.11 (caso Wilmer): «Hoy 3 30 pm», con espacio entre hora y minutos.
@@ -490,7 +505,16 @@ function naturalSlotSelection(value, slots, now) {
   const dayWords = dateText.replace(/\b(?:a las?|para las?|el dia|del dia|en la|por la|por favor|porfa|gracias)\b/g, ' ')
     .replace(/[.,!]/g, ' ').replace(/\s+/g, ' ').trim();
   const dates = [...new Set(slots.map(slot => dateAt(slot.startAt)))];
-  const selected = dayWords ? selectedDay(dayWords, dates, now) : null;
+  let selected = dayWords ? selectedDay(dayWords, dates, now) : null;
+  // V1.3.3: con palabras de más («Martes 22 Dr diciembre») el día pedido manda;
+  // si no está en la lista no se elige la misma hora de otro día.
+  if (!selected && dayWords) {
+    const asked = requestedDate(dayWords, now);
+    if (typeof asked === 'string') {
+      if (!dates.includes(asked)) return null;
+      selected = asked;
+    }
+  }
   const matches = slots.map((slot, index) => ({ slot, index }))
     .filter(({ slot }) => timeAt(slot.startAt) === time
       && (!selected || dateAt(slot.startAt) === selected));
@@ -776,12 +800,16 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
     return reply(contactId, { step: 'day', clientCode, days, ...window },
       `🗓️ ¿Qué día prefieres para tu cita de asesoría virtual por Zoom con un asesor?\n\n${days.map((date, index) => `${index + 1}. ${dayLabel(date)}`).join('\n')}\n\nPuedes responder con el día o con el número.`);
   }
-  async function offerTimes(contactId, state, date, excluded = []) {
+  async function offerTimes(contactId, state, date, excluded = [], { keep = null } = {}) {
     const window = { fromTime: state.fromTime || '08:30', toTime: state.toTime || '17:00' };
     const slots = spreadSlots(await available(state.clientCode, date, date, window, excluded))
       .map(({ startAt, endAt, advisorId }) => ({ startAt, endAt, advisorId }));
     const context = { ...state, ...window, step: 'choose', date, slots,
       excludedStarts: [...new Set([...excluded, ...slots.map(slot => slot.startAt)])] };
+    // V1.3.3: un día sin cupos no borra las opciones que el cliente ya tenía.
+    if (!slots.length && keep?.slots?.length) return reply(contactId, { ...keep, misses: 0 }, keep.date
+      ? `No encontré otros horarios libres en ese día y franja. Sigue disponible lo que te mostré para el ${dayLabel(keep.date)}. ¿Prefieres alguno de esos u otro día?`
+      : optionsMessage(keep.slots, `No encontré otros horarios libres en ese día y franja. Estos siguen disponibles (hora de Colombia):`));
     if (!slots.length) return reply(contactId, context, 'No encontré otros horarios libres en ese día y franja. ¿Prefieres otro día u otra franja?');
     return reply(contactId, context,
       `🕒 Estos son los horarios libres para tu cita de asesoría virtual de ${durationLabel(lineMinutes())} por Zoom el ${dayLabel(date)} (hora de Colombia):\n\n${slots.map((slot, index) => `${index + 1}. ${hour12(slot.startAt)}`).join('\n')}\n\n¿En cuál puedes conectarte? Puedes decir el horario, «la primera» o el número. También podemos revisar otro día u otra franja.`);
@@ -1353,6 +1381,7 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
       if (state.step === 'choose') {
         if (/^(?:mas|otras opciones|otros horarios|mas opciones|mas horarios|no me sirven|ningun[oa] me sirve|ninguno|ninguna)[.!]*$/.test(normalize(answer))) return options(contactId, state.clientCode, state.excludedStarts || state.slots.map(s => s.startAt), state);
         let index = selection(answer, state.slots.length);
+        if (index === null) index = dayAndOption(answer, state.slots, now());
         if (index === null) index = naturalSlotSelection(answer, state.slots, now());
         const clock = normalize(answer).replace(/\b([ap])\s*\.\s*m\s*\.?/g, '$1m').match(/^(?:(?:a las|la de las|prefiero a las)\s+)?([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?:\s*(am|pm))?[.!]*$/);
         if (index === null && clock) {
@@ -1377,8 +1406,10 @@ export function createHandler({ env = process.env, fetchImpl = fetch, now = () =
             '¡Claro! ¿Qué día de la próxima semana te queda bien? Por ejemplo: «el martes» o «el jueves en la tarde».');
           if (asked) {
             const window = /(?:en|por) la (?:tarde|manana)\b/.test(normalize(answer)) ? periodFrom(answer) : null;
+            // V1.3.3: si el cliente nombra el día, se muestran todos sus horarios
+            // libres, también los ya ofrecidos; excluirlos respondía «no hay».
             return offerTimes(contactId, { ...state, ...(window || { fromTime: '08:30', toTime: '17:00' }), misses: 0 },
-              asked, state.excludedStarts || []);
+              asked, [], { keep: state });
           }
         }
         if (index === null) {

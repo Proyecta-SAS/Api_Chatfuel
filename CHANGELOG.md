@@ -1,3 +1,8 @@
+## V1.3.3 — 21/12/2026
+- Agenda: si el cliente nombra un día ya ofrecido («Lunes 21 a las 2:30pm», «Lunes 21 de diciembre») se le muestran sus horarios; antes se excluían y respondía «No encontré otros horarios» (caso Ramón, 1245602).
+- Agenda: lee «1:30p.m» pegado, «3: 45pm» y el día con el número de la opción («Lunes 21 1»); un día sin cupos ya no borra la lista (caso Yaneth, 1245622).
+- Prompt de referencia: la cita dura 1 hora.
+
 ## V1.3.0 — 11/12/2026
 - RCH con los textos de Mercadeo: invitación «Listo [nombre], me gustaría que nos reuniéramos en una videollamada de 45 minutos…», viabilidad del 90% antes de la cuota, «Genial, ya casi terminamos ¿a cuántos años sacaste el crédito?» y confirmación «Vale [nombre], casi se me olvida decirte 🤦🏻‍♀️…».
 - Citas RCH de 45 minutos (PNNC sigue en 30); el servicio de agenda acepta ambas duraciones.
