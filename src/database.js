@@ -16,6 +16,7 @@ export function createDatabase(uri) {
   return {
     scheduling: createSchedulingStore(pool),
     followups: createFollowupStore(pool),
+    pool,
     async init() {
       await pool.query(await readFile(schemaUrl, 'utf8'));
       for (const statement of (await readFile(new URL('../sql/002_agenda.sql', import.meta.url), 'utf8')).split(';').map(s => s.trim()).filter(Boolean)) {

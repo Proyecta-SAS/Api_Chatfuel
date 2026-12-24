@@ -1,3 +1,6 @@
+## V1.3.4 — 24/12/2026
+- Recordatorio por WhatsApp una hora antes de cada cita confirmada, con la plantilla de Meta enviada por Atlas (línea 24020). Apagado hasta configurar `APPOINTMENT_REMINDER_ENABLED=true` y `APPOINTMENT_REMINDER_WEBHOOK_URL`; un solo envío por cita y no se envía si la negociación está cerrada.
+
 ## V1.3.3 — 21/12/2026
 - Agenda: si el cliente nombra un día ya ofrecido («Lunes 21 a las 2:30pm», «Lunes 21 de diciembre») se le muestran sus horarios; antes se excluían y respondía «No encontré otros horarios» (caso Ramón, 1245602).
 - Agenda: lee «1:30p.m» pegado, «3: 45pm» y el día con el número de la opción («Lunes 21 1»); un día sin cupos ya no borra la lista (caso Yaneth, 1245622).

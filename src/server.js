@@ -8,11 +8,13 @@ import { readFollowupConfig } from './followups/policy.js';
 import { createFollowupGateway } from './followups/gateway.js';
 import { createFollowupService, startFollowupWorker } from './followups/service.js';
 import { createFollowupHandler } from './followups/http.js';
+import { readReminderConfig, createReminderStore, createReminderService, startReminderWorker } from './calendar/reminders.js';
 
 let database;
 let stopBookingListener;
 let stopCrmSync;
 let stopFollowups;
+let stopReminders;
 try {
   const config = readConfig();
   database = createDatabase(config.mysqlUrl);
@@ -32,6 +34,9 @@ try {
   if (process.env.HANDOFF_SYNC_ENABLED === 'true') stopBookingListener = startHandoffListener(bookingHandler);
   stopCrmSync = startCrmSyncWorker(scheduling);
   stopFollowups=startFollowupWorker(followups);
+  const reminderConfig=readReminderConfig();
+  if(reminderConfig.requested && !reminderConfig.valid)console.error('APPOINTMENT_REMINDER_WEBHOOK_URL no es una automatización de Atlas válida para la línea 24020.');
+  stopReminders=startReminderWorker(createReminderService({config:reminderConfig,store:createReminderStore(database.pool),bitrix}));
   let stopping = false;
   const shutdown = () => {
     if (stopping) return;
@@ -39,6 +44,7 @@ try {
     stopBookingListener?.();
     stopCrmSync?.();
     stopFollowups?.();
+    stopReminders?.();
     const deadline = setTimeout(() => process.exit(1), 15000);
     deadline.unref();
     server.close(async () => { await database.close(); clearTimeout(deadline); });
@@ -50,6 +56,7 @@ try {
   stopBookingListener?.();
   stopCrmSync?.();
   stopFollowups?.();
+  stopReminders?.();
   if (database) await database.close();
   process.exitCode = 1;
 }
